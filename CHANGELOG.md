@@ -7,6 +7,7 @@ Como numerar:
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
 ## v4.0.01 (em desenvolvimento)
+- **Novo modelo do Pollinations:** `community/JustScriptzz/gpt-6.1-terra` entra na família GPT 6.1 Terra como mais um provedor (o Lume usa o mais barato por padrão).
 - **Métricas de GPU sem `nvidia-smi`:** o overlay de desempenho e os avisos de VRAM agora funcionam com placa AMD ou Intel (e com NVIDIA sem o `nvidia-smi`). O Lume lê os contadores de desempenho de GPU do Windows (e o `sysfs` das placas AMD no Linux). Em GPU integrada (Intel/AMD) aparece o uso da GPU e a VRAM fica N/D, porque ela usa a memória do sistema.
 
 ## v4.0
