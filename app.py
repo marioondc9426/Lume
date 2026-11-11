@@ -2637,12 +2637,12 @@ POL_MODELS = [
     ("community/Saauf/minimax-m3.1-flash", {"tabs": "both"}),("community/mikl-shortcuts/ministral-3", {"tabs": "both"}), ("minimax/minimax-m3", {"tabs": "both"}),
     # modelos que ja existiam oficiais: a versao da comunidade (mais barata) vira a padrao e a oficial fica de reserva (o Lume ordena pelo preco)
     ("moonshotai/kimi-k2.6", {"tabs": "both"}), ("moonshotai/kimi-k3", {"tabs": "both", "keep": True}), ("community/vendouple/kimi-k3", {"tabs": "both", "prio": True}),
-    ("community/sonofstrange/gpt-6.1-sol-quest", {"tabs": "both", "keep": True}), ("community/YoannDev90/nvidia-mistral-large-4-1t-a52b:free", {"free": True, "tabs": "both"}), ("community/JustScriptzz/gpt-6.1-terra", {"tabs": "both"}),
+    ("community/YoannDev90/nvidia-mistral-large-4-1t-a52b:free", {"free": True, "tabs": "both"}), ("community/JustScriptzz/gpt-6.1-terra", {"tabs": "both"}),
     ("community/vendouple/qwen-3.8-max", {"tabs": "both"}), ("qwen/qwen3.8-2.4t-a95b", {"tabs": "both", "keep": True}),   # o oficial (mais caro) e o mesmo Qwen 3.8 Max: fica de reserva
     ("community/scriptsnsenses-sys/deepseek-v4-flash-0731", {"free": True, "tabs": "both"}),
     ("mistralai/mistral-large-3", {"tabs": "both"}),
     ("community/CloudCompile/poolside-laguna-s-2.1:free", {"free": True, "tabs": "code"}),   # o Laguna sem cartao (o da Vercel exige cartao)
-    ("community/scriptsnsenses-sys/gemini-3.1-pro-free", {"free": True, "tabs": "both", "warn": "Provedor da comunidade, nao oficial: o Lume nao controla o que ele faz com as suas mensagens."}),
+   
 ]
 _pol_cache = {"t": 0, "key": "", "cat": {}}
 
