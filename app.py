@@ -198,7 +198,7 @@ LOG_EN = [(re.compile(p), r) for p, r in [
     (r"^Carregando (.+)\.\.\.$", r"Loading \1..."), (r"^(.+) carregado em ([\d.]+)s$", r"\1 loaded in \2s"), (r"^(.+) desligado\.$", r"\1 unloaded."), (r"^Baixando (.+)\.\.\.$", r"Downloading \1..."), (r"^(.+) pronto\.$", r"\1 ready."), (r"^(.+) apagado\.$", r"\1 deleted."),
     (r"^Conferindo atualizacoes de (\d+) modelo\(s\)\.\.\.$", r"Checking updates for \1 model(s)..."), (r"^Falha ao carregar (.+): ", r"Failed to load \1: "),
     (r"^(\d+) resultado\(s\) via (.+)$", r"\1 result(s) via \2"), (r"^Resultado reaproveitado do cache \(busca repetida, sem custo\)\.$", "Result reused from cache (repeated search, no cost)."), (r"^Pesquisa falhou em todas as fontes", "Search failed in every source"),
-    (r"^Configuracoes salvas", "Settings saved"), (r"^Criando config padrao", "Creating default config"), (r"^Leitura de GPU a cada (\d+) ms$", r"GPU read every \1 ms"), (r"^nvidia-smi nao encontrado: sem metricas de GPU\.$", "nvidia-smi not found: no GPU metrics."),
+    (r"^Configuracoes salvas", "Settings saved"), (r"^Criando config padrao", "Creating default config"), (r"^Leitura de GPU a cada (\d+) ms( \(nvidia-smi\))?$", r"GPU read every \1 ms\2"), (r"^Sem nvidia-smi: lendo a GPU pelo contador de desempenho do Windows \(AMD, Intel e NVIDIA\), a cada (\d+) ms$", r"No nvidia-smi: reading the GPU from the Windows performance counters (AMD, Intel and NVIDIA), every \1 ms"), (r"^Sem nvidia-smi: lendo a GPU pelo sysfs do Linux \(AMD\), a cada (\d+) ms$", r"No nvidia-smi: reading the GPU from Linux sysfs (AMD), every \1 ms"), (r"^Sem nvidia-smi e sem contadores de GPU do sistema: sem metricas de GPU\.$", "No nvidia-smi and no system GPU counters: no GPU metrics."), (r"^nvidia-smi nao encontrado: sem metricas de GPU\.$", "nvidia-smi not found: no GPU metrics."),
     (r"^Rodando (\w+): ", r"Running \1: "), (r"^Instalando: ", "Installing: "), (r"^Arquivo restaurado para a versao anterior\.", "File restored to the previous version."),
     (r"^Estatisticas apagadas\.$", "Statistics cleared."), (r"^Terminal do log aberto", "Log terminal opened"), (r"^Icone da bandeja ligado\.$", "Tray icon on."),
 ]]
@@ -271,39 +271,162 @@ def _gpu_reader(proc):
         except ValueError:
             pass
 
+_gpu_backend = None   # de onde vem a leitura: "nvidia" (nvidia-smi), "pdh" (contadores do Windows: AMD, Intel e NVIDIA), "sysfs" (Linux AMD) ou None
+_gpu_fb_stop = threading.Event()
+GPU_VIRTUAL = re.compile(r"Virtual|Basic Display|Remote|Parsec|Microsoft", re.I)   # adaptadores de mentira (nao sao placa de video)
+GPU_INTEGRATED = re.compile(r"Intel\(R\).*(Graphics|UHD|Iris)|Radeon(\(TM\))? Graphics$|Vega \d+ Graphics$", re.I)   # iGPU usa a memoria do sistema: "VRAM" nao faz sentido
+GPU_DISCRETE_INTEL = re.compile(r"\bArc\b", re.I)
+
 def stop_gpu_stream():
-    global gpu_proc
+    global gpu_proc, _gpu_backend
+    _gpu_fb_stop.set()
     with gpu_lock:
         if gpu_proc:
             try: gpu_proc.terminate()
             except Exception: pass
             gpu_proc = None
+        _gpu_backend = None
+
+def _win_vram_total_mb():
+    """VRAM dedicada da melhor placa DISCRETA (registro do Windows; funciona com AMD, Intel Arc e NVIDIA). None = so tem iGPU (usa a memoria do sistema) ou nao deu para saber."""
+    try:
+        import winreg
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        best = 0; k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base); i = 0
+        while True:
+            try: sub = winreg.EnumKey(k, i)
+            except OSError: break
+            i += 1
+            if not sub.isdigit(): continue
+            try:
+                sk = winreg.OpenKey(k, sub); desc = str(winreg.QueryValueEx(sk, "DriverDesc")[0])
+                if GPU_VIRTUAL.search(desc): continue
+                if GPU_INTEGRATED.search(desc) and not GPU_DISCRETE_INTEL.search(desc): continue
+                try:
+                    mem = winreg.QueryValueEx(sk, "HardwareInformation.qwMemorySize")[0]
+                    mem = int.from_bytes(mem, "little") if isinstance(mem, (bytes, bytearray)) else int(mem)
+                except Exception: mem = 0
+                best = max(best, mem)
+            except OSError: continue
+        return int(best / 1048576) if best else None
+    except Exception: return None
+
+def _make_pdh_sampler():
+    """Leitor dos contadores de desempenho do Windows (GPU Engine e GPU Adapter Memory: Windows 10 1709+, qualquer fabricante). Devolve sample() -> (vram_usada_mb, vram_total_mb, uso_pct) ou None se o Windows nao tem os contadores."""
+    if sys.platform != "win32": return None
+    import ctypes
+    from ctypes import wintypes
+    try: pdh = ctypes.WinDLL("pdh.dll")
+    except OSError: return None
+    class _VAL(ctypes.Union): _fields_ = [("l", ctypes.c_long), ("d", ctypes.c_double), ("q", ctypes.c_longlong), ("p", ctypes.c_void_p)]
+    class _FMT(ctypes.Structure): _fields_ = [("status", wintypes.DWORD), ("v", _VAL)]
+    class _ITEM(ctypes.Structure): _fields_ = [("name", ctypes.c_wchar_p), ("fmt", _FMT)]
+    VP = ctypes.c_void_p
+    pdh.PdhOpenQueryW.argtypes = [ctypes.c_wchar_p, VP, ctypes.POINTER(VP)]; pdh.PdhOpenQueryW.restype = wintypes.DWORD
+    pdh.PdhAddEnglishCounterW.argtypes = [VP, ctypes.c_wchar_p, VP, ctypes.POINTER(VP)]; pdh.PdhAddEnglishCounterW.restype = wintypes.DWORD
+    pdh.PdhCollectQueryData.argtypes = [VP]; pdh.PdhCollectQueryData.restype = wintypes.DWORD
+    pdh.PdhGetFormattedCounterArrayW.argtypes = [VP, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), VP]; pdh.PdhGetFormattedCounterArrayW.restype = wintypes.DWORD
+    q = VP()
+    if pdh.PdhOpenQueryW(None, None, ctypes.byref(q)) != 0: return None
+    h_eng, h_mem = VP(), VP()
+    if pdh.PdhAddEnglishCounterW(q, r"\GPU Engine(*)\Utilization Percentage", None, ctypes.byref(h_eng)) != 0: return None
+    has_mem = pdh.PdhAddEnglishCounterW(q, r"\GPU Adapter Memory(*)\Dedicated Usage", None, ctypes.byref(h_mem)) == 0
+    FMT = 0x00000200 | 0x00008000   # PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+    def read(h):
+        size, cnt = wintypes.DWORD(0), wintypes.DWORD(0)
+        if pdh.PdhGetFormattedCounterArrayW(h, FMT, ctypes.byref(size), ctypes.byref(cnt), None) != 0x800007D2: return []   # PDH_MORE_DATA: devolve o tamanho
+        buf = (ctypes.c_byte * size.value)()
+        if pdh.PdhGetFormattedCounterArrayW(h, FMT, ctypes.byref(size), ctypes.byref(cnt), ctypes.cast(buf, VP)) != 0: return []
+        items = ctypes.cast(buf, ctypes.POINTER(_ITEM))
+        return [(items[i].name or "", items[i].fmt.v.d) for i in range(cnt.value) if items[i].fmt.status == 0]
+    pdh.PdhCollectQueryData(q)   # a primeira leitura so serve de base: taxas precisam de duas amostras
+    total_mb = _win_vram_total_mb()
+    luid_re = re.compile(r"luid_(0x[0-9a-f]+_0x[0-9a-f]+)", re.I); eng_re = re.compile(r"luid_(0x[0-9a-f]+_0x[0-9a-f]+)_phys_\d+_eng_\d+_engtype_(\w+)", re.I)
+    def sample():
+        pdh.PdhCollectQueryData(q)
+        by = {}
+        for name, v in read(h_eng):   # como o Gerenciador de Tarefas: soma os processos por tipo de engine e fica com o tipo mais ocupado
+            m = eng_re.search(name)
+            if m: by[(m.group(1).lower(), m.group(2).lower())] = by.get((m.group(1).lower(), m.group(2).lower()), 0.0) + v
+        util_by = {}
+        for (luid, _t), v in by.items(): util_by[luid] = max(util_by.get(luid, 0.0), v)
+        mem_by = {}
+        if has_mem:
+            for name, v in read(h_mem):
+                m = luid_re.search(name)
+                if m: mem_by[m.group(1).lower()] = max(mem_by.get(m.group(1).lower(), 0.0), v)
+        primary = max(mem_by, key=mem_by.get) if mem_by else (max(util_by, key=util_by.get) if util_by else None)
+        util = int(round(min(100.0, util_by.get(primary, 0.0)))) if primary else None
+        used = int(mem_by[primary] / 1048576) if (primary in mem_by and total_mb) else None   # iGPU: sem "VRAM" (memoria do sistema), so o uso
+        return used, total_mb, util
+    return sample
+
+def _make_sysfs_sampler():
+    """Linux com placa AMD (driver amdgpu): /sys/class/drm/card*/device/mem_info_vram_* e gpu_busy_percent."""
+    if not sys.platform.startswith("linux"): return None
+    import glob
+    def rd(path):
+        try:
+            with open(path) as f: return int(f.read().strip())
+        except Exception: return None
+    cards = [d for d in glob.glob("/sys/class/drm/card[0-9]*/device") if os.path.exists(d + "/mem_info_vram_total")]
+    if not cards: return None
+    d = max(cards, key=lambda c: rd(c + "/mem_info_vram_total") or 0)
+    def sample():
+        u, t, b = rd(d + "/mem_info_vram_used"), rd(d + "/mem_info_vram_total"), rd(d + "/gpu_busy_percent")
+        return (int(u / 1048576) if u is not None else None), (int(t / 1048576) if t else None), b
+    return sample
+
+def _gpu_fallback_loop(sampler, ms, stop):
+    while not stop.is_set():
+        try:
+            used, total, util = sampler()
+            gpu_sample.update(used=used, total=total, util=util, ts=time.time())
+        except Exception: pass
+        stop.wait(ms / 1000.0)
 
 def start_gpu_stream(ms):
-    """Mantem UM nvidia-smi aberto lendo a cada `ms` ms (bem mais rapido do que abrir um processo por leitura)."""
-    global gpu_proc, gpu_interval_ms
+    """Mantem a leitura da GPU a cada `ms` ms. NVIDIA: UM nvidia-smi aberto (bem mais rapido que abrir um processo por leitura). Sem ele (AMD, Intel ou driver sem nvidia-smi): contadores do Windows (PDH) ou sysfs do Linux."""
+    global gpu_proc, gpu_interval_ms, _gpu_backend
     stop_gpu_stream()
     with gpu_lock:
         gpu_interval_ms = ms
         try:
             gpu_proc = subprocess.Popen(GPU_QUERY + ["-lms", str(ms)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, creationflags=NO_WINDOW)
-        except FileNotFoundError:
-            log("GPU", "nvidia-smi nao encontrado: sem metricas de GPU.", COLOR_YELLOW)
-            return False
-        threading.Thread(target=_gpu_reader, args=(gpu_proc,), daemon=True).start()
-    log("GPU", f"Leitura de GPU a cada {ms} ms", COLOR_BLUE)
+        except (FileNotFoundError, OSError):
+            gpu_proc = None
+        if gpu_proc:
+            _gpu_backend = "nvidia"
+            threading.Thread(target=_gpu_reader, args=(gpu_proc,), daemon=True).start()
+    if _gpu_backend == "nvidia":
+        log("GPU", f"Leitura de GPU a cada {ms} ms (nvidia-smi)", COLOR_BLUE)
+        return True
+    sampler, kind = None, None
+    try:
+        sampler = _make_pdh_sampler(); kind = "pdh"
+        if not sampler: sampler = _make_sysfs_sampler(); kind = "sysfs"
+    except Exception as e:
+        log("GPU", f"Contadores de GPU indisponiveis: {e}", COLOR_YELLOW)
+    if not sampler:
+        log("GPU", "Sem nvidia-smi e sem contadores de GPU do sistema: sem metricas de GPU.", COLOR_YELLOW)
+        return False
+    _gpu_fb_stop.clear(); step = max(ms, 500)   # contadores do sistema: 2 leituras por segundo bastam e pesam pouco
+    with gpu_lock: _gpu_backend = kind
+    threading.Thread(target=_gpu_fallback_loop, args=(sampler, step, _gpu_fb_stop), daemon=True).start()
+    log("GPU", f"Sem nvidia-smi: lendo a GPU pelo {'contador de desempenho do Windows (AMD, Intel e NVIDIA)' if kind == 'pdh' else 'sysfs do Linux (AMD)'}, a cada {step} ms", COLOR_BLUE)
     return True
 
 def get_gpu_metrics():
-    """Retorna (vram_used_mb, vram_total_mb, gpu_util_pct) ou (None, None, None) se indisponivel."""
-    if gpu_proc and time.time() - gpu_sample["ts"] < 3 and gpu_sample["used"] is not None:
-        return gpu_sample["used"], gpu_sample["total"], gpu_sample["util"]
-    try:
-        out = subprocess.check_output(GPU_QUERY, stderr=subprocess.DEVNULL, timeout=3, creationflags=NO_WINDOW).decode().strip()
-        vals = parse_gpu_line(out.splitlines()[0]) if out else None
-        if vals: return vals
-    except Exception:
-        pass
+    """Retorna (vram_used_mb, vram_total_mb, gpu_util_pct); cada um pode ser None (iGPU nao tem VRAM propria; sem leitura = tudo None)."""
+    if _gpu_backend and time.time() - gpu_sample["ts"] < 3:
+        if gpu_sample["used"] is not None or gpu_sample["util"] is not None: return gpu_sample["used"], gpu_sample["total"], gpu_sample["util"]
+    if _gpu_backend in (None, "nvidia"):
+        try:
+            out = subprocess.check_output(GPU_QUERY, stderr=subprocess.DEVNULL, timeout=3, creationflags=NO_WINDOW).decode().strip()
+            vals = parse_gpu_line(out.splitlines()[0]) if out else None
+            if vals: return vals
+        except Exception:
+            pass
     return None, None, None
 
 # ---------------------------------------------------------------- arquivos de dados

@@ -6,6 +6,9 @@ Como numerar:
 - O número fica em `VERSION` no topo do `app.py` e aparece em Configurações > Atualizações.
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
+## v4.0.01 (em desenvolvimento)
+- **Métricas de GPU sem `nvidia-smi`:** o overlay de desempenho e os avisos de VRAM agora funcionam com placa AMD ou Intel (e com NVIDIA sem o `nvidia-smi`). O Lume lê os contadores de desempenho de GPU do Windows (e o `sysfs` das placas AMD no Linux). Em GPU integrada (Intel/AMD) aparece o uso da GPU e a VRAM fica N/D, porque ela usa a memória do sistema.
+
 ## v4.0
 - **Gradientes que se mexem de leve** (Visual novo): o título da tela inicial, o botão de enviar, "Nova conversa" e as últimas mensagens suas no tema Lume deslizam devagar (14 a 18 s por ciclo), e o brilho do fundo dos outros temas anda de um lado para o outro (26 s). Desligam com "Animações" desligado ou com o modo de movimento reduzido do sistema.
 - **Painel lateral da extensão só conversa:** a IA do painel não tem mais nenhuma ferramenta (nem as do navegador, nem as do computador, nem a pesquisa). Antes ela podia chamar `mcp__browser__read_page` e o painel mostrava o texto cru `$$[TOOL: ...]` enquanto o Lume esperava a permissão. Se o modelo ainda escrever uma chamada, aparece um aviso em vez do texto cru. Para a IA ler a página, use o botão + do painel.
