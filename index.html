@@ -993,9 +993,7 @@
         @media (min-width: 761px) {
             html.is-ios body[data-ui="modern"] #settings-modal .modal-content { display: block !important; width: min(680px, 94vw) !important; height: auto !important; max-height: 90vh !important; overflow-y: auto !important; padding: 18px 22px 70px !important; }
             html.is-ios body[data-ui="modern"] #settings-modal .modal-content > h2 { padding: 4px 0 10px !important; }
-            html.is-ios body[data-ui="modern"] #settings-modal #set-nav { display: none !important; }
             html.is-ios body[data-ui="modern"] #settings-modal #set-general, html.is-ios body[data-ui="modern"] #settings-modal #set-server { padding: 0 !important; overflow: visible !important; }
-            html.is-ios body[data-ui="modern"] #settings-modal #set-general > .section-title:not(.ios-hide) { display: block !important; }
         }
         #ollama-login-box .ol-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } #ollama-login-box .ol-row input { flex: 1 1 100%; } #ollama-login-box .ol-row .btn { margin: 0; white-space: nowrap; }
         #cost-est { position: absolute; right: 14px; top: auto; bottom: calc(100% + 6px); z-index: 3; font-size: 0.72em; color: var(--text-muted); background: color-mix(in srgb, var(--bg-input, var(--bg-main)) 88%, transparent); padding: 2px 8px; border-radius: 999px; pointer-events: none; max-width: 70%; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1056,7 +1054,20 @@
         body[data-ui="modern"] #settings-modal #set-general > .srv-actions { background: var(--seg-bg, rgba(128,128,128,.10)); border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent); border-radius: 18px; padding: 12px 14px; box-sizing: border-box; }
         body[data-ui="modern"] #settings-modal #set-general .btn { margin: 0; border-radius: 12px; }
         body[data-ui="modern"] #settings-modal #set-general .badge { font-weight: 500; }
-        @media (max-width: 900px) { body[data-ui="modern"] #settings-modal #set-general { grid-template-columns: minmax(0, 1fr); padding: 6px 18px 96px; } }
+        @media (max-width: 900px) { body[data-ui="modern"] #settings-modal #set-general { grid-template-columns: minmax(0, 1fr); padding: 6px 18px 96px; } }
+        /* ===== celular (e iPhone/Android deitado): Configuracoes em DUAS telas: 1) lista de categorias, 2) so as opcoes da categoria (JS: setMView) ===== */
+        #set-back { display: none; }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 18px; border: 0; overflow: visible; grid-column: auto; grid-row: auto; }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-search { margin: 0 0 4px; border-radius: 14px; background: var(--seg-bg, rgba(128,128,128,.10)); border: 1px solid var(--border-color); padding: 13px 15px; font-size: 1em; }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-label { padding: 14px 4px 0; font-size: .68em; letter-spacing: .09em; text-transform: uppercase; color: var(--text-muted); }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item { display: flex; align-items: center; gap: 14px; width: 100%; padding: 15px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent); background: var(--seg-bg, rgba(128,128,128,.10)); color: var(--text-main); font-size: 1em; font-weight: 550; text-align: left; cursor: pointer; }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item svg { width: 22px; height: 22px; stroke: var(--accent); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item::after { content: "›"; margin-left: auto; font-size: 1.5em; line-height: 1; color: var(--text-muted); }
+        body[data-ui="modern"] #settings-modal.set-m #set-general > .section-title { display: none !important; }
+        body[data-ui="modern"] #settings-modal.set-m[data-mview="list"] :is(#set-general, #set-server, .set-tabs, #settings-save, #storage-row) { display: none !important; }
+        body[data-ui="modern"] #settings-modal.set-m[data-mview="detail"] :is(#set-nav, .set-tabs, #acct-row, #storage-row) { display: none !important; }
+        body[data-ui="modern"] #settings-modal.set-m[data-mview="search"] :is(.set-tabs, #acct-row, #storage-row, #set-nav .sn-item, #set-nav .sn-label) { display: none !important; }
+        body[data-ui="modern"] #settings-modal.set-m[data-mview="detail"] #set-back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 2px 0 0 -4px; padding: 8px 10px 4px 4px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: .95em; cursor: pointer; }
         /* tela de loading ao trocar de tema: cobre a janela enquanto o tema e aplicado por tras (as animacoes dela usam so transform/opacity, entao seguem suaves mesmo se a pagina travar um instante) */
         #theme-loading { position: fixed; inset: 0; z-index: 9990; display: none; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg-main, #16161a) 78%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); opacity: 0; transition: opacity .18s ease; }
         #theme-loading.show { display: flex; } #theme-loading.on { opacity: 1; }
@@ -1326,6 +1337,7 @@
     <div id="theme-loading" aria-hidden="true"><div class="tl-box"><img src="icons/lume.png" alt=""><div class="tl-bar"><i></i></div><div class="tl-txt">Trocando o tema…</div></div></div>
     <div id="settings-modal"><div class="modal-content">
         <button class="close-btn" onclick="closeSettings()">&times;</button>
+        <button type="button" id="set-back" onclick="settingsBack()">‹ <span>Configurações</span></button>
         <h2>Configurações</h2>
         <div id="acct-row" style="display:none"><span id="acct-label">Sem conta</span><button type="button" class="btn btn-secondary" id="acct-btn">Logar</button></div>
         <div class="set-tabs">
@@ -4607,7 +4619,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             $('groq-key-input').value = ''; $('or-key-input').value = ''; $('cf-token-input').value = ''; $('cf-acc-input').value = ''; $('pol-key-input').value = ''; $('tdc-key-input').value = ''; $('vc-key-input').value = ''; $('l7-key-input').value = ''; (window.LUME_PROVIDERS || []).forEach(p => { $(p.id + '-key-input').value = ''; }); $('exa-key-input').value = '';
             showModal('settings-modal'); enhanceNumbers();
             showSettingsTab('general'); initAccountRow();
-            if (!config.uiLegacy && innerWidth > 760 && !window.__LUME_IOS) buildSettingsNav(); else document.querySelectorAll('#set-general .sec-hidden').forEach(e => e.classList.remove('sec-hidden'));   // classica e celular: tudo numa rolagem so
+            if (!config.uiLegacy) buildSettingsNav(); else { $('settings-modal').classList.remove('set-m'); document.querySelectorAll('#set-general .sec-hidden').forEach(e => e.classList.remove('sec-hidden')); }   // classica e celular: tudo numa rolagem so
             if (auth.local) { renderAppSettings(); refreshModelManager(); }
             if (!auth.local && !auth.authed) { showSettingsTab('server'); return; }
             try {
@@ -4651,7 +4663,17 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         // ---- menu lateral das configuracoes (interface nova): divide o painel "Geral" pelos titulos de secao
         const SET_ICONS = { geral: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', chaves: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3"/>', chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>', code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>', aparencia: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', desempenho: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>', app: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>', pet: '<path d="M12 3c-4 0-6 3-6 6v9l2-1.6 2 1.6 2-1.6 2 1.6 2-1.6 2 1.6V9c0-3-2-6-6-6z"/><circle cx="9.5" cy="10" r=".9"/><circle cx="14.5" cy="10" r=".9"/>', ollama: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>', atualizacoes: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>', servidor: '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/>' };
         const SET_NAMES = { 'Chaves de API': ['chaves', 'Chaves de API'], 'Pollinations': ['pollinations', 'Pollinations'], 'Chat': ['chat', 'Chat'], 'Code': ['code', 'Code'], 'Aparência': ['aparencia', 'Aparência'], 'Overlay de desempenho': ['desempenho', 'Desempenho'], 'Aplicativo': ['app', 'Aplicativo'], 'Modelos do Ollama': ['ollama', 'Modelos do Ollama'], 'Atualizações': ['atualizacoes', 'Atualizações'], 'Pet': ['pet', 'Pet'] };
-        let setSecs = [], setActive = 'geral';
+        let setSecs = [], setActive = 'geral', _setW = innerWidth;
+        const mobSet = () => !config.uiLegacy && (innerWidth <= 760 || !!window.__LUME_IOS);   // celular: Configuracoes em duas telas
+        function setMView(v) {   // "list" = categorias, "detail" = as opcoes de uma categoria, "search" = resultados da busca
+            const m = $('settings-modal'); if (!m) return;
+            m.classList.add('set-m'); m.dataset.mview = v;
+            const h = m.querySelector('.modal-content > h2'), cur = setSecs.find(x => x.id === setActive);
+            if (h) h.textContent = tr(v === 'detail' ? (setActive === 'servidor' ? 'Servidor' : (cur ? cur.label : 'Configurações')) : 'Configurações');
+            const b = $('set-back'); if (b && b.lastElementChild) b.lastElementChild.textContent = tr('Configurações');
+            const mc = m.querySelector('.modal-content'); if (mc) mc.scrollTop = 0;
+        }
+        function settingsBack() { const q = document.querySelector('#set-nav .sn-search'); if (q) q.value = ''; setMView('list'); }
         const ptTitle = t => SET_NAMES[t] ? t : (Object.keys(SET_NAMES).find(k => EN[k] === t) || t);   // o titulo na tela pode estar em ingles: acha o original em portugues (o id da secao nao muda com o idioma)
         function buildSettingsNav(keep) {   // keep: reconstruir (ex.: ao mudar a resolucao) sem voltar para "Geral"
             const gen = $('set-general'); if (!gen) return;
@@ -4670,7 +4692,10 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             const known = new Set(GROUPS.flatMap(g => g[1])); const extra = setSecs.filter(x => !known.has(x.id));
             GROUPS.forEach(([title, ids]) => { const have = ids.filter(i => i === 'servidor' || setSecs.some(x => x.id === i)); if (!have.length) return; label(title); have.forEach(i => { if (i === 'servidor') item('servidor', 'Servidor', 'servidor'); else { const x = setSecs.find(z => z.id === i); item(x.id, x.label, x.id); } }); });
             if (extra.length) { label('Outros'); extra.forEach(x => item(x.id, x.label, x.id)); }
+            const m = $('settings-modal'), prev = m && m.dataset.mview;
             showSettingsSection(keep && (setActive === 'servidor' || setSecs.some(s => s.id === setActive)) ? setActive : 'geral');
+            if (mobSet()) setMView(keep && prev === 'detail' ? 'detail' : 'list');
+            else if (m) { m.classList.remove('set-m'); delete m.dataset.mview; const h = m.querySelector('.modal-content > h2'); if (h) h.textContent = tr('Configurações'); }
         }
         document.addEventListener('click', e => { const h = e.target.closest && e.target.closest('#settings-modal .hint'); if (h && !e.target.closest('a')) h.classList.toggle('open'); });   // dicas compridas: uma linha ou duas; clique abre tudo
         // ---- atualizar sozinho (so quando roda do codigo-fonte): se index.html ou libs/*.js mudaram, recarrega a interface quando nao ha resposta nem texto sendo escrito
@@ -4733,6 +4758,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             if (id !== 'servidor' && !setSecs.some(s => s.id === id)) id = 'geral';   // secao que nao existe: nunca deixa a tela em branco
             setActive = id;
             document.querySelectorAll('#set-nav .sn-item').forEach(b => b.classList.toggle('on', b.dataset.sec === id));
+            if (mobSet()) setMView('detail');
             if (id === 'servidor') { showSettingsTab('server'); return; }
             showSettingsTab('general');
             setSecs.forEach(s => s.els.forEach(e => e.classList.toggle('sec-hidden', s.id !== id)));
@@ -4745,10 +4771,11 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             watchSettings();
         }
         function filterSettings(q) {   // busca: mostra so os campos que tem o texto, de todas as secoes
-            if (!q) { showSettingsSection(setActive === 'servidor' ? 'geral' : setActive); return; }
+            if (!q) { if (mobSet()) setMView('list'); else showSettingsSection(setActive === 'servidor' ? 'geral' : setActive); return; }
             showSettingsTab('general'); document.querySelectorAll('#set-nav .sn-item').forEach(b => b.classList.remove('on'));
             setSecs.forEach(s => s.els.forEach(e => e.classList.toggle('sec-hidden', e.classList.contains('section-title') || !e.textContent.toLowerCase().includes(q))));
             packSettings();
+            if (mobSet()) setMView('search');
         }
         // ---- menu rapido (temas que o preferem, como o Gemini): principais opcoes e "abrir configuracoes extras"
         function openSettingsEntry() {
@@ -4970,8 +4997,8 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         }
         function refreshSettingsLayout() {   // trocar entre a interface nova e a classica com as configuracoes abertas: refaz o menu e as alturas dos cartoes (sem isso apareciam todos amontoados)
             const gen = $('set-general'); if (!gen) return;
-            if (!config.uiLegacy && innerWidth > 760 && !window.__LUME_IOS) buildSettingsNav(true);
-            else { gen.querySelectorAll('.sec-hidden').forEach(e => e.classList.remove('sec-hidden')); const nav = $('set-nav'); if (nav) nav.innerHTML = ''; showSettingsTab('general'); }
+            if (!config.uiLegacy) buildSettingsNav(true);
+            else { $('settings-modal').classList.remove('set-m'); gen.querySelectorAll('.sec-hidden').forEach(e => e.classList.remove('sec-hidden')); const nav = $('set-nav'); if (nav) nav.innerHTML = ''; showSettingsTab('general'); }
         }
         function updateScale(val) { document.body.style.setProperty('--scale', val); $('scale-val').innerText = val; config.scale = val; }
         function handleBgImage(e) {
@@ -5395,7 +5422,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             if (p && p.length === 2) { perfMonitor.style.left = Math.max(0, Math.min(innerWidth - 60, p[0])) + 'px'; perfMonitor.style.top = Math.max(0, Math.min(innerHeight - 40, p[1])) + 'px'; perfMonitor.style.right = 'auto'; return; }
             perfMonitor.style.left = ''; perfMonitor.style.right = ''; perfMonitor.style.top = (Math.max($('chat-header').getBoundingClientRect().bottom, $('titlebar').getBoundingClientRect().bottom) + 8) + 'px';   // abaixo da barra de titulo (no visual moderno ela flutua e os botoes da janela cobriam o painel)
         }
-        window.addEventListener('resize', () => { placePerf(); if (innerWidth <= 760 || config.uiLegacy || window.__LUME_IOS) document.querySelectorAll('#set-general .sec-hidden').forEach(e => e.classList.remove('sec-hidden')); else if ($('settings-modal') && $('settings-modal').style.display === 'flex') buildSettingsNav(true); });   // girar o celular nao deixa as configuracoes presas numa secao
+        window.addEventListener('resize', () => { placePerf(); if (config.uiLegacy) document.querySelectorAll('#set-general .sec-hidden').forEach(e => e.classList.remove('sec-hidden')); else if (innerWidth !== _setW && $('settings-modal') && $('settings-modal').style.display === 'flex') buildSettingsNav(true); _setW = innerWidth; });   // so a LARGURA conta (o teclado do celular muda so a altura e nao pode refazer o menu)   // girar o celular nao deixa as configuracoes presas numa secao
         (() => {   // o overlay pode ser arrastado a qualquer momento (duplo toque volta ao lugar de origem)
             let drag = false, sx = 0, sy = 0, ox = 0, oy = 0;
             perfMonitor.addEventListener('pointerdown', e => { if (e.target.closest('button, select, input')) return; drag = true; const r = perfMonitor.getBoundingClientRect(); sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top; try { perfMonitor.setPointerCapture(e.pointerId); } catch (x) {} });
