@@ -177,6 +177,11 @@
         .loading-dots::after { content: ''; animation: dots 1.2s steps(4, end) infinite; }
         @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 
+        #img-quick { display: none; }
+        body[data-tab="image"] #img-quick { display: flex; gap: 6px; grid-area: model; align-items: center; min-width: 0; }
+        body[data-tab="image"] #img-quick select { height: 34px; max-width: 46vw; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-input, rgba(128,128,128,.12)); color: var(--text-main); font: inherit; font-size: .85em; }
+        body[data-tab="image"] #model-select, body[data-tab="image"] .controls > .toggle-container[title="Pensar"] { display: none !important; }
+        .msg-images .img-act { display: flex; gap: 8px; margin-top: 6px; } .msg-images .img-act button { border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: .82em; cursor: pointer; } .msg-images .img-act button:hover { color: var(--text-main); }
         #command-menu { position: absolute; bottom: 80px; left: 50%; transform: translateX(-50%); background: var(--bg-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; width: 350px; display: none; flex-direction: column; gap: 5px; z-index: 100; box-shadow: 0 10px 20px rgba(0,0,0,0.5); }
         .command-item { padding: 8px; cursor: pointer; border-radius: 4px; font-size: 0.9em; }
         .command-item:hover { background: var(--bg-input); }
@@ -1239,6 +1244,7 @@
             <div class="tabs">
                 <div class="tab active" data-tab="chat" onclick="switchTab('chat')">Chat</div>
                 <div class="tab" data-tab="code" onclick="switchTab('code')">Code</div>
+                <div class="tab" data-tab="image" onclick="switchTab('image')">Imagens</div>
             </div>
             <button class="btn btn-primary" onclick="createNewChat()"><svg class="si" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="emo">+ </span>Novo Chat</button>
             <button class="btn btn-secondary" onclick="openSettingsEntry()"><svg class="si" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="emo">⚙️ </span>Configurações <span id="upd-dot" title="Atualização disponível" style="display:none; color:#4ade80;">●</span></button>
@@ -1275,6 +1281,7 @@
 
             <div id="command-menu">
                 <div class="command-item" onclick="insertCommand('/rename ')"><b>/rename</b> - Renomeia o chat</div>
+                <div class="command-item" onclick="insertCommand('/imagem ')"><b>/imagem</b> - Gera uma imagem (ex.: /imagem paisagem um farol)</div>
                 <div class="command-item" onclick="insertCommand('/clear')"><b>/clear</b> - Limpa este chat</div>
                 <div class="command-item" onclick="insertCommand('/feedback')"><b>/feedback</b> - Enviar feedback</div>
             </div>
@@ -1290,6 +1297,19 @@
                         <div class="select-arrow"></div>
                     </div>
                     <div class="select-options" id="model-options"></div>
+                </div>
+                <div id="img-quick">
+                    <select id="img-q-model" onchange="imgQuickSet()" title="Modelo de imagem">
+                        <option value="tongyi-mai/z-image-turbo">Z-Image</option>
+                        <option value="black-forest-labs/flux.1.1-pro">FLUX Pro</option>
+                        <option value="microsoft/mai-image-2.6-flash">MAI Flash</option>
+                        <option value="microsoft/mai-image-2.6">MAI 2.6</option>
+                    </select>
+                    <select id="img-q-size" onchange="imgQuickSet()" title="Formato">
+                        <option value="quadrada">Quadrada</option>
+                        <option value="retrato">Retrato</option>
+                        <option value="paisagem">Paisagem</option>
+                    </select>
                 </div>
 
                 <label class="toggle-container" title="Pensar">
@@ -1510,6 +1530,25 @@
             </div>
             <span class="hint host-only">Resultados: o máximo que a IA pode pedir (1 a 25, padrão 8). Mais resultados deixam tudo mais lento.</span>
             <span class="hint host-only" id="exa-today-hint"></span>
+        </div>
+        <div class="form-group">
+            <label>Imagens</label>
+            <div class="fg-sub"><label>Modelo de imagem</label>
+                <select id="opt-imgmodel">
+                    <option value="tongyi-mai/z-image-turbo">Z-Image Turbo (rápido)</option>
+                    <option value="black-forest-labs/flux.1.1-pro">FLUX 1.1 Pro</option>
+                    <option value="microsoft/mai-image-2.6-flash">MAI Image 2.6 Flash</option>
+                    <option value="microsoft/mai-image-2.6">MAI Image 2.6</option>
+                </select>
+            </div>
+            <div class="fg-sub"><label>Formato</label>
+                <select id="opt-imgsize">
+                    <option value="quadrada">Quadrada</option>
+                    <option value="retrato">Retrato</option>
+                    <option value="paisagem">Paisagem</option>
+                </select>
+            </div>
+            <span class="hint">Use /imagem e descreva o que quer. Precisa da chave do Pollinations. Cada imagem gasta um pouco de pollen.</span>
         </div>
         <div class="form-group">
             <label>Comportamento</label>
@@ -1913,6 +1952,9 @@
             'Dividir o limite de contexto': 'Split the context limit',
             'Aplicar também à IA': 'Apply to the AI too',
             'Barra de contexto no topo': 'Context bar on top',
+            'Imagens': 'Images', 'Modelo de imagem': 'Image model', 'Formato': 'Format', 'Quadrada': 'Square', 'Retrato': 'Portrait', 'Paisagem': 'Landscape', 'Z-Image Turbo (rápido)': 'Z-Image Turbo (fast)',
+            'Gerando imagem…': 'Generating image…', 'Imagem gerada': 'Generated image', 'Não consegui gerar a imagem': 'Could not generate the image', 'Espere a imagem anterior terminar.': 'Wait for the previous image to finish.',
+            'Descreva a imagem. Ex.: /imagem um gato astronauta': 'Describe the image. E.g.: /imagem an astronaut cat',
             'Pesquisar na web': 'Search the web',
             'Trocar * por • nas listas': 'Turn * into • in lists',
             'Parar o modelo anterior ao trocar': 'Stop the previous model on switch',
@@ -2719,6 +2761,7 @@
         async function init() {
             initStep = 'checkAuth'; await checkAuth();
             if (isGuest() || (!auth.local && !auth.allow_remote_code)) document.querySelector('.tab[data-tab="code"]').style.display = 'none';
+            if (isGuest()) document.querySelector('.tab[data-tab="image"]').style.display = 'none';
             if (isGuest()) setInterval(guestPoll, 8000);
             initStep = 'loadFromServer'; if (auth.local || auth.authed) await loadFromServer(); else showConnectBanner();
             initStep = 'loadCustomThemes'; await loadCustomThemes();
@@ -2809,8 +2852,15 @@
 
         // ---------- abas ----------
         function switchTab(tab, fresh) {
-            currentTab = tab; paintHero();
+            currentTab = tab; document.body.dataset.tab = tab; paintHero();
             document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+            if (tab === 'image') {   // aba de imagens: sem modelo de texto (o modelo e o formato ficam na barra de escrever)
+                imgQuickSync();
+                const ids = Object.keys(chats).filter(id => tabOf(id) === 'image');
+                if (fresh && config.openNewChat !== false) { const empty = ids.slice().reverse().find(id => !chats[id].messages.length); if (empty) loadChat(empty); else createNewChat(); }
+                else if (ids.length) loadChat(ids[ids.length - 1]); else createNewChat();
+                return;
+            }
             const valid = availIn(tab);
             if (!valid.some(m => m.id === selectedModel)) selectedModel = pickDefault(valid).id;
             const lm = modelById(lastLocalModel);
@@ -2823,6 +2873,8 @@
             } else if (ids.length) loadChat(ids[ids.length - 1]); else createNewChat();
         }
 
+        function imgQuickSync() { const m = $('img-q-model'), z = $('img-q-size'); if (m) m.value = config.imageModel || 'tongyi-mai/z-image-turbo'; if (z) z.value = config.imageSize || 'quadrada'; }
+        function imgQuickSet() { config.imageModel = $('img-q-model').value; config.imageSize = $('img-q-size').value; saveState(); }
         // ---------- dropdown de modelos ----------
         const fmtGB = b => (b / 1e9).toFixed(1) + ' GB';
         let lastModelSig = '';
@@ -3557,7 +3609,7 @@
             addMessageToUI('ai', WELCOMES[curLang()][chats[id].welcome], { welcome: true, animate: false });
             stickBottom = true;
             const g = gens[id];   // se este chat esta gerando em segundo plano, volta a mostrar a resposta que chega
-            (g && g.view ? g.view : chats[id].messages).forEach((m, i) => addMessageToUI(m.role, m.content, { animate: false, index: i, vars: m.vars, vi: m.vi, images: m.images, imgGone: m.imgNotes ? (m.imgGone || 1) : 0, files: m.files, sources: m.sources, memSuggest: m.memSuggest, count: m.count, model: m.role === 'ai' ? m.model : undefined, tps: m.tps, pollen: m.pollen, credits: m.credits, usd: m.usd }));
+            (g && g.view ? g.view : chats[id].messages).forEach((m, i) => addMessageToUI(m.role, m.content, { animate: false, index: i, vars: m.vars, vi: m.vi, images: m.images, imgModel: m.imgModel, imgPrompt: m.imgPrompt, imgGone: m.imgNotes ? (m.imgGone || 1) : 0, files: m.files, sources: m.sources, memSuggest: m.memSuggest, count: m.count, model: m.role === 'ai' ? m.model : undefined, tps: m.tps, pollen: m.pollen, credits: m.credits, usd: m.usd }));
             if (g) { g.aiDiv.classList.add('noanim'); chatBox.appendChild(g.aiDiv); }
             renderQueued(id);
             chatBox.scrollTop = chatBox.scrollHeight; pinBottom();
@@ -3608,6 +3660,14 @@
             if (opts.images && opts.images.length) {
                 const box = document.createElement('div'); box.className = 'msg-images';
                 opts.images.forEach(src => { const im = document.createElement('img'); im.src = src; box.appendChild(im); });
+                if (role === 'ai' && opts.imgModel) {   // imagem gerada pelo /imagem: salvar e gerar de novo (o texto "[Imagem gerada: ...]" so serve ao contexto dos modelos: nao aparece)
+                    span.textContent = '';
+                    const act = document.createElement('div'); act.className = 'img-act';
+                    const sv = document.createElement('button'); sv.type = 'button'; sv.textContent = '⬇ ' + tr('Salvar'); sv.onclick = () => saveImage(opts.images[0]);
+                    act.appendChild(sv);
+                    if (opts.imgPrompt) { const rg = document.createElement('button'); rg.type = 'button'; rg.textContent = '↻ ' + tr('Gerar de novo'); rg.onclick = () => { if (currentChatId) generateImage(currentChatId, '/imagem ' + opts.imgPrompt, opts.imgPrompt); }; act.appendChild(rg); }
+                    box.appendChild(act);
+                }
                 div.appendChild(box);
             }
             if (opts.imgGone) { const n = document.createElement('div'); n.className = 'msg-imgnote'; n.textContent = '🖼 ' + tr('{n} imagem(ns) trocada(s) por descrição em texto', { n: opts.imgGone }); n.style.cssText = 'font-size:.8em;opacity:.65;margin-bottom:6px'; div.appendChild(n); }
@@ -4250,6 +4310,36 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             showInfo('A fila foi cancelada por causa do erro. O texto das mensagens voltou para a caixa de digitação.', 9000);
         }
 
+        function saveImage(src) {
+            const name = 'lume-imagem-' + Date.now() + (/^data:image\/png/.test(src) ? '.png' : '.jpg');
+            if (window.__LUME_ANDROID && window.LumeAndroid && window.LumeAndroid.shareData) { window.LumeAndroid.shareData(name, src); return; }   // Android: folha de compartilhar
+            const a = document.createElement('a'); a.href = src; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        }
+        // ---- /imagem: texto -> imagem (Pollinations). A imagem fica na conversa como resposta da IA; o texto "[Imagem gerada: ...]" deixa os modelos de texto saberem o que foi feito
+        const imgGen = {};
+        async function generateImage(chatId, raw, shown) {
+            const chat = chats[chatId]; if (!chat) return;
+            let prompt = raw.replace(/^\/(?:imagem|image|img)\s*/i, '').trim(), size = config.imageSize || 'quadrada';
+            const sm = prompt.match(/^(quadrada|retrato|paisagem|square|portrait|landscape)\s+/i);
+            if (sm) { size = { square: 'quadrada', portrait: 'retrato', landscape: 'paisagem' }[sm[1].toLowerCase()] || sm[1].toLowerCase(); prompt = prompt.slice(sm[0].length); }
+            if (!prompt) { showInfo(tr('Descreva a imagem. Ex.: /imagem um gato astronauta')); return; }
+            if (imgGen[chatId]) { showInfo(tr('Espere a imagem anterior terminar.')); return; }
+            imgGen[chatId] = true; clearPrompt();
+            chat.messages.push({ role: 'user', content: shown || raw.trim() });
+            if (chat.title === 'Novo Chat') chat.title = prompt.slice(0, 40);
+            saveToStorage(); renderSidebar(); loadChat(chatId);
+            const ph = addMessageToUI('ai', '🎨 ' + tr('Gerando imagem…')); stickBottom = true; scrollToEnd();
+            let res = null, err = '';
+            try {
+                const r = await fetch(API + '/api/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, model: config.imageModel || 'tongyi-mai/z-image-turbo' }) });
+                const d = await r.json().catch(() => ({})); if (d.image) res = d.image; else err = d.error || ('HTTP ' + r.status);
+            } catch (e) { err = String((e && e.message) || e); }
+            delete imgGen[chatId];
+            if (ph && ph.remove) ph.remove();
+            if (res) { chat.messages.push({ role: 'ai', content: '[' + tr('Imagem gerada') + ': ' + prompt + ']', images: [res], imgModel: config.imageModel || 'tongyi-mai/z-image-turbo', imgPrompt: prompt }); saveToStorage(); }   /* sem "model": a etiqueta de modelo so conhece os modelos de texto */
+            else if (chatId === currentChatId) addMessageToUI('ai', '⚠️ ' + tr('Não consegui gerar a imagem') + ': ' + err);
+            if (res && chatId === currentChatId) { loadChat(chatId); stickBottom = true; scrollToEnd(); }   // no erro NAO recarrega: o aviso e so da tela (nao fica salvo) e sumiria
+        }
         async function sendMessage() {
             let text = promptInput.value.trim();
             if ((!text && !attachCount()) || !currentChatId || compacting) return;
@@ -4259,6 +4349,8 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                 if (gens[chatId]) { showInfo('Espere a resposta terminar (ou pare) para limpar o chat.'); return; }
                 chat.messages = []; delete queues[chatId]; saveToStorage(); loadChat(chatId); clearPrompt(); return;
             }
+            if (/^\/(?:imagem|image|img)(?:\s|$)/i.test(text)) { generateImage(chatId, text); return; }
+            if (currentTab === 'image' && text && !text.startsWith('/')) { generateImage(chatId, '/imagem ' + text, text); return; }   // na aba Imagens, escrever ja gera
             if (text.startsWith('/rename ')) { const n = text.slice(8).trim(); if (n) { chat.title = n; saveToStorage(); renderSidebar(); } clearPrompt(); return; }
             if (isGuest() && Object.keys(gens).some(id => id !== chatId)) { showInfo('Espere a outra conversa terminar: sua conta responde uma de cada vez.'); return; }   // o servidor so deixa 1 por amigo
 
@@ -4614,7 +4706,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             $('code-prompt-input').value = sysPrompt(true);
             $('opt-bgspeed').value = config.bgSpeed == null ? 4 : config.bgSpeed; $('opt-bgspeed-val').textContent = +$('opt-bgspeed').value ? $('opt-bgspeed').value + '/10' : 'parado';
             $('opt-lang').value = curLang(); $('opt-anim').checked = config.animations !== false; $('opt-hidevram').checked = config.hideVramWarn !== false;
-            $('opt-autocompact').checked = autoCompactOn(); $('opt-widgets').checked = widgetsOn(); $('opt-looktw').checked = lookTw(); $('opt-pickfull').checked = pickerFull(); $('perf-fps').checked = config.perfFps !== false; $('opt-font').value = [...$('opt-font').options].some(o => o.value === (config.uiFont || '')) ? (config.uiFont || '') : '__custom'; $('opt-font-custom').value = $('opt-font').value === '__custom' ? config.uiFont : ''; $('opt-codefont').value = config.codeFont || ''; fontUi(true); $('opt-ctx').value = String(config.numCtx); $('opt-maxctx').checked = !!config.maxCtx; $('opt-ctx').disabled = !!config.maxCtx; $('opt-ctxdiv').checked = !!config.ctxDivide; $('opt-maxctx-cloud').checked = !!config.maxCtxCloudOnly; $('opt-ctxdiv-ai').checked = config.ctxDivideAi !== false; $('opt-ctxdiv-num').value = config.ctxDivisor || 4; ctxDivUi(true); $('opt-ctxbar').checked = config.showCtxBar; $('opt-web').checked = config.webSearch; if (window.lumeVoiceLoad) lumeVoiceLoad(); applyWinBtn(); $('opt-legacy').checked = !!config.uiLegacy; $('opt-themelayout').checked = config.themeLayout !== false; $('opt-star').checked = config.starToDot; $('opt-autostop').checked = config.autoStopPrev;
+            $('opt-imgmodel').value = config.imageModel || 'tongyi-mai/z-image-turbo'; $('opt-imgsize').value = config.imageSize || 'quadrada'; $('opt-autocompact').checked = autoCompactOn(); $('opt-widgets').checked = widgetsOn(); $('opt-looktw').checked = lookTw(); $('opt-pickfull').checked = pickerFull(); $('perf-fps').checked = config.perfFps !== false; $('opt-font').value = [...$('opt-font').options].some(o => o.value === (config.uiFont || '')) ? (config.uiFont || '') : '__custom'; $('opt-font-custom').value = $('opt-font').value === '__custom' ? config.uiFont : ''; $('opt-codefont').value = config.codeFont || ''; fontUi(true); $('opt-ctx').value = String(config.numCtx); $('opt-maxctx').checked = !!config.maxCtx; $('opt-ctx').disabled = !!config.maxCtx; $('opt-ctxdiv').checked = !!config.ctxDivide; $('opt-maxctx-cloud').checked = !!config.maxCtxCloudOnly; $('opt-ctxdiv-ai').checked = config.ctxDivideAi !== false; $('opt-ctxdiv-num').value = config.ctxDivisor || 4; ctxDivUi(true); $('opt-ctxbar').checked = config.showCtxBar; $('opt-web').checked = config.webSearch; if (window.lumeVoiceLoad) lumeVoiceLoad(); applyWinBtn(); $('opt-legacy').checked = !!config.uiLegacy; $('opt-themelayout').checked = config.themeLayout !== false; $('opt-star').checked = config.starToDot; $('opt-autostop').checked = config.autoStopPrev;
             $('perf-enabled').checked = config.perfEnabled; $('opt-autoupd').checked = config.autoUpdate !== false;
             $('perf-style').value = config.perfStyle;
             if (auth.local) checkUpdates(false);
@@ -4886,9 +4978,9 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             updateEmpty();
         }
         let heroGreet = null, heroGreetOwn = false;
-        const CODE_GREET = { pt: 'O que vamos programar hoje?', en: 'What shall we code today?' };
+        const CODE_GREET = { pt: 'O que vamos programar hoje?', en: 'What shall we code today?' }, IMAGE_GREET = { pt: 'O que vamos criar hoje?', en: 'What shall we create today?' };
         function paintHero() {   // a frase da tela inicial: na aba Code ela fala de codigo (a menos que voce tenha escolhido a sua)
-            const g = currentTab === 'code' && heroGreet && !heroGreetOwn ? CODE_GREET : heroGreet, t = $('hero-title'), s = $('hero-sub');
+            const g = currentTab === 'image' ? IMAGE_GREET : currentTab === 'code' && heroGreet && !heroGreetOwn ? CODE_GREET : heroGreet, t = $('hero-title'), s = $('hero-sub');
             if (t) { t.textContent = g ? (g[curLang()] || g.pt) : ''; t.style.display = g ? '' : 'none'; }
             if (s) s.textContent = '';
             renderHeroSugg();
@@ -4903,11 +4995,12 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         const HERO_SUGG = {
             chat: [['Explicar um conceito', 'com um widget interativo', 'Me explique, com um widget interativo, como funciona '], ['Resumir um PDF', 'anexe o arquivo e eu resumo', 'Resuma este PDF em tópicos curtos.', true]],
             code: [['Criar uma página', 'HTML, CSS e JavaScript', 'Crie uma página HTML simples e bonita que '], ['Achar um erro', 'cole o código ou a mensagem de erro', 'Encontre e corrija o erro neste código:\n']],
+            image: [['Um gato astronauta', 'estilo desenho fofo', 'um gato astronauta fofo, estilo desenho'], ['Um farol ao pôr do sol', 'luz dourada, foto realista', 'um farol numa praia ao pôr do sol, luz dourada, foto realista']],
         };
         function renderHeroSugg() {
             const box = $('hero-sugg'); if (!box) return;
             box.innerHTML = '';
-            (HERO_SUGG[currentTab === 'code' ? 'code' : 'chat'] || []).forEach(([t, sub, text, file]) => {
+            (HERO_SUGG[currentTab === 'code' || currentTab === 'image' ? currentTab : 'chat'] || []).forEach(([t, sub, text, file]) => {
                 const b = document.createElement('button'); b.type = 'button'; b.className = 'hero-card';
                 b.innerHTML = `<b>${esc(tr(t))}</b><span>${esc(tr(sub))}</span>`;
                 b.onclick = () => { const p = $('prompt'); p.value = tr(text); autosize(); p.focus(); p.setSelectionRange(p.value.length, p.value.length); if (file) $('file-input').click(); };
@@ -5034,7 +5127,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         async function saveSettings() {
             config.systemPrompt = $('system-prompt-input').value;
             config.codePrompt = $('code-prompt-input').value || CODE_PROMPT_DEFAULT;
-            config.numCtx = +$('opt-ctx').value; config.maxCtx = $('opt-maxctx').checked; config.ctxDivide = $('opt-ctxdiv').checked; config.maxCtxCloudOnly = $('opt-maxctx-cloud').checked; config.ctxDivideAi = $('opt-ctxdiv-ai').checked; config.ctxDivisor = Math.min(1000, Math.max(1, parseFloat($('opt-ctxdiv-num').value) || 4)); config.showCtxBar = $('opt-ctxbar').checked; config.webSearch = $('opt-web').checked; if (window.lumeVoiceSave) lumeVoiceSave(); config.starToDot = $('opt-star').checked; config.autoStopPrev = $('opt-autostop').checked;
+            config.imageModel = $('opt-imgmodel').value; config.imageSize = $('opt-imgsize').value; config.numCtx = +$('opt-ctx').value; config.maxCtx = $('opt-maxctx').checked; config.ctxDivide = $('opt-ctxdiv').checked; config.maxCtxCloudOnly = $('opt-maxctx-cloud').checked; config.ctxDivideAi = $('opt-ctxdiv-ai').checked; config.ctxDivisor = Math.min(1000, Math.max(1, parseFloat($('opt-ctxdiv-num').value) || 4)); config.showCtxBar = $('opt-ctxbar').checked; config.webSearch = $('opt-web').checked; if (window.lumeVoiceSave) lumeVoiceSave(); config.starToDot = $('opt-star').checked; config.autoStopPrev = $('opt-autostop').checked;
             saveState();
             if (auth.local) {
                 const body = { workdir: $('workdir-input').value.trim(), max_agent_steps: Math.max(1, Math.min(200, parseInt($('opt-maxsteps').value) || 25)), auto_allow: $('opt-autoallow').checked, computer_control: $('opt-computer').checked, search_provider: $('opt-provider').value, exa_type: $('opt-exatype').value };

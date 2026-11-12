@@ -295,14 +295,15 @@ async function* sseChat(resp, t0, errMap, firstMs, idleMs) {
 }
 // ---- voz (Pollinations): STT = fala -> texto, TTS = texto -> fala
 const STT_MODELS = ['openai/whisper-large-v3', 'openai/gpt-transcribe', 'microsoft/mai-transcribe-2'], TTS_MODELS = ['openai/tts-1', 'openai/tts-1-hd', 'microsoft/mai-voice-2.1', 'microsoft/mai-voice-2.1-flash'];
+const IMG_MODELS = ['tongyi-mai/z-image-turbo', 'black-forest-labs/flux.1.1-pro', 'microsoft/mai-image-2.6-flash', 'microsoft/mai-image-2.6'], IMG_SIZES = { quadrada: [1024, 1024], retrato: [832, 1216], paisagem: [1216, 832] };
 const POL_AUDIO_FAIL = { 401: 'Chave do Pollinations invalida (401).', 402: 'Saldo de pollen insuficiente (402).', 403: 'A chave do Pollinations nao tem permissao (403).', 429: 'Limite do Pollinations atingido (429). Espere um pouco.' };
-async function polAudioPost(path, body, contentType) {
+async function polAudioPost(path, body, contentType, method = 'POST', timeoutMs = 60000) {
     const cfg = await loadConfig(), keys = [...new Set([(cfg.pollinations_api_key || '').trim()].concat(String(cfg.pollinations_api_key_backup || '').split(/[\s,;]+/)).filter(Boolean))];
-    if (!keys.length) throw new Error('Voz precisa da chave do Pollinations (Configuracoes > Chaves de API).');
+    if (!keys.length) throw new Error('Precisa da chave do Pollinations (Configuracoes > Chaves de API).');
     let last = null;
     for (const k of keys) {
         const headers = { Authorization: 'Bearer ' + k }; if (contentType) headers['Content-Type'] = contentType;
-        const r = await fetchT(POL_API + path, { method: 'POST', headers, body }, 60000, 'O Pollinations');
+        const r = await fetchT(POL_API + path, method === 'POST' ? { method, headers, body } : { method, headers }, timeoutMs, 'O Pollinations');
         if (r.ok) return r;
         const { msg } = await errMsg(r, 200); last = new Error(POL_AUDIO_FAIL[r.status] || ('Pollinations respondeu ' + r.status + ': ' + msg));
         if (![401, 402, 403, 429].includes(r.status)) break;
@@ -709,6 +710,17 @@ const ROUTES = {
             const model = TTS_MODELS.includes(b.model) ? b.model : TTS_MODELS[0], voice = String(b.voice || '').replace(/[^\w-]/g, '').slice(0, 40) || (model.startsWith('openai/') ? 'nova' : 'pt-BR-Luana');
             const r = await polAudioPost('/v1/audio/speech', JSON.stringify({ model, input: text, voice, response_format: 'mp3' }), 'application/json');
             return new Response(await r.blob(), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+        } catch (e) { return json({ error: String(e.message || e).slice(0, 200) }, 502); }
+    },
+    'POST /api/image': async (u, b) => {   // texto -> imagem (/imagem no chat), igual ao app.py
+        try {
+            const prompt = String((b && b.prompt) || '').replace(/\s+/g, ' ').trim().slice(0, 1500); if (!prompt) return json({ error: 'Descreva a imagem. Ex.: /imagem um gato astronauta' }, 502);
+            const model = IMG_MODELS.includes(b.model) ? b.model : IMG_MODELS[0], [w, h] = IMG_SIZES[b.size] || IMG_SIZES.quadrada;
+            const q = new URLSearchParams({ model, width: w, height: h, nologo: 'true', seed: 1 + Math.floor(Math.random() * 2147483646) });
+            const r = await polAudioPost('/image/' + encodeURIComponent(prompt) + '?' + q, null, '', 'GET', 150000);
+            const mime = (r.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase(); if (!mime.startsWith('image/')) return json({ error: 'O Pollinations nao devolveu uma imagem.' }, 502);
+            const bytes = new Uint8Array(await r.arrayBuffer()); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            return json({ image: 'data:' + mime + ';base64,' + btoa(bin) });
         } catch (e) { return json({ error: String(e.message || e).slice(0, 200) }, 502); }
     },
     'POST /api/stt': async (u, b) => {

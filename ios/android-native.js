@@ -18,6 +18,15 @@ window.LumeAndroid = {
             } catch (e) { if (!/cancel/i.test(String(e && e.message))) alert('Não consegui salvar o arquivo: ' + (e && e.message || e)); }
         })();
     },
+    shareData(name, dataUrl) {   // imagem (data URL) -> arquivo no cache -> folha de compartilhar (Fotos, Drive...)
+        (async () => {
+            try {
+                const safe = String(name || 'lume.jpg').replace(/[\/:*?"<>|]/g, '_');
+                const f = await P.Filesystem.writeFile({ path: safe, data: String(dataUrl).split(',')[1] || '', directory: 'CACHE' });
+                await P.Share.share({ title: safe, url: f.uri, dialogTitle: 'Salvar imagem' });
+            } catch (e) { if (!/cancel/i.test(String(e && e.message))) alert('Não consegui salvar a imagem: ' + (e && e.message || e)); }
+        })();
+    },
     tap() { try { P.Haptics.impact({ style: 'LIGHT' }); } catch (e) { /* sem vibracao */ } },
 };
 

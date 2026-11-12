@@ -13,6 +13,9 @@ globalThis.fetch = async (url, o) => String(url) === 'http://fb.example/api/feed
 const fetch0 = globalThis.fetch;   // Nexus (so marcas do Lume) e FreeTheAI (modelo que nao existe some da lista)
 globalThis.fetch = async (url, o) => String(url) === 'https://nextrouter.me/v1/models' ? new Response(JSON.stringify({ data: [{ id: 'gpt-6-luna' }, { id: 'base' }, { id: 'glm-5.3' }, { id: 'claude-opus-4.6' }, { id: 'ltx-distilled' }] }), { status: 200 })
   : String(url) === 'https://api.freetheai.org/v1/models' ? new Response(JSON.stringify({ data: [{ id: 'fta/dog/gemini-4-argon' }, { id: 'fta/lion/claude-5-sonnet' }] }), { status: 200 }) : fetch0(url, o);
+let imgUrl = '', imgAuth = '';   // a rede de mentira tambem responde o /image/ do Pollinations (o backend guarda este fetch na hora que carrega)
+const fetch1 = globalThis.fetch;
+globalThis.fetch = async (url, o) => String(url).startsWith('https://gen.pollinations.ai/image/') ? (imgUrl = String(url), imgAuth = (o.headers || {}).Authorization, new Response(new Uint8Array([255, 216, 255, 217]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } })) : fetch1(url, o);
 eval(fs.readFileSync(R + 'ios/backend-data.js', 'utf8').replace('window.LUME_DATA', 'globalThis.LUME_DATA'));
 eval(fs.readFileSync(R + 'ios/lume-backend.js', 'utf8'));
 (async () => {
@@ -39,5 +42,16 @@ eval(fs.readFileSync(R + 'ios/lume-backend.js', 'utf8'));
   await assert.rejects(async () => window.__lumeOaiFail('O FreeTheAI', 403, '', "You don't follow dog. Follow it at https://freetheai.org/providers/dog to use", 'fta/dog/x'), /nao segue o provedor dog/);
   await new Promise(r => setTimeout(r, 20));
   assert.strictEqual((await (await f('/api/extra_models')).json()).ft.models.length, 1, 'o outro modelo do provedor que nao segue some tambem (so sobra o do lion)');
+  // /api/image: sem chave da erro claro; com chave pede GET /image/<prompt> com o modelo e devolve a imagem como data URL
+  await post('save_config', { pollinations_api_key: '' });
+  const noKey = await post('image', { prompt: 'um gato' });
+  assert.strictEqual(noKey.status, 502); assert.match((await noKey.json()).error, /chave do Pollinations/);
+  await post('save_config', { pollinations_api_key: 'sk_test' });
+  const empty = await post('image', { prompt: '   ' }); assert.strictEqual(empty.status, 502);
+  const ok = await (await post('image', { prompt: 'um gato astronauta', size: 'paisagem', model: 'black-forest-labs/flux.1.1-pro' })).json();
+  assert.ok(ok.image.startsWith('data:image/jpeg;base64,'), 'devia voltar um data URL jpeg');
+  assert.ok(imgUrl.includes('/image/um%20gato%20astronauta?') && imgUrl.includes('model=black-forest-labs%2Fflux.1.1-pro') && imgUrl.includes('width=1216') && imgUrl.includes('height=832'), 'url da imagem errada: ' + imgUrl);
+  assert.strictEqual(imgAuth, 'Bearer sk_test');
+  const bad = await (await post('image', { prompt: 'x', model: 'nao/existe' })).json(); assert.ok(bad.image); assert.ok(imgUrl.includes('model=tongyi-mai%2Fz-image-turbo'), 'modelo invalido deve cair no padrao');
   console.log('ios backend: ok'); process.exit(0);
 })().catch(e => { console.error('FALHOU:', e.message); process.exit(1); });
