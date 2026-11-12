@@ -20,7 +20,10 @@
         const box = el('textarea'); box.rows = 11; box.spellcheck = false; box.placeholder = EX;
         box.style.cssText = 'width:100%;box-sizing:border-box;font-family:Consolas,monospace;font-size:.82em;resize:vertical;border-radius:10px;padding:10px;background:var(--bg-input,rgba(128,128,128,.12));color:var(--text-main);border:1px solid var(--border-color)';
         const list = el('div'); list.style.cssText = 'display:flex;flex-direction:column;gap:6px';
-        const msg = el('div', 'lu-hint'); w.body.append(hint, box, msg, list);
+        const msg = el('div', 'lu-hint');
+        const built = el('div'); built.style.cssText = 'padding:8px 10px;border-radius:10px;background:rgba(128,128,128,.10);font-size:.86em'; built.innerHTML = '<div><span>🎨</span> <b></b> <span style="opacity:.6"></span></div><div class="lu-hint"></div>';
+        built.querySelector('b').textContent = T('Imagens (embutido)'); built.querySelector('span:last-child').textContent = T('sempre ligado · 3 ferramentas'); built.lastChild.textContent = T('generate_image, edit_image e upscale_image. Já vem no Lume, não precisa configurar: toda vez que a IA pedir uma imagem, o Lume pergunta qual modelo usar (todos os modelos de imagem, com preço e descrição). Liga e desliga em Configurações > Chat > Imagens.'); built.firstChild.style.color = '#3fb950'; built.querySelector('b').style.color = 'var(--text-main)';
+        w.body.append(hint, box, msg, built, list);
         const draw = status => {
             list.innerHTML = '';
             (status || []).forEach(s => {

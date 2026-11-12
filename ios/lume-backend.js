@@ -298,6 +298,34 @@ const STT_MODELS = ['openai/whisper-large-v3', 'openai/gpt-transcribe', 'microso
 const IMG_MODELS = ['tongyi-mai/z-image-turbo', 'black-forest-labs/flux.1.1-pro', 'microsoft/mai-image-2.6-flash', 'microsoft/mai-image-2.6'], IMG_SIZES = { quadrada: [1024, 1024], retrato: [832, 1216], paisagem: [1216, 832] };
 const IMG_EDIT_MODELS = ['black-forest-labs/flux.1-kontext-pro', 'microsoft/mai-image-2.6-flash', 'black-forest-labs/flux.2-klein-4b'];
 const POL_AUDIO_FAIL = { 401: 'Chave do Pollinations invalida (401).', 402: 'Saldo de pollen insuficiente (402).', 403: 'A chave do Pollinations nao tem permissao (403).', 429: 'Limite do Pollinations atingido (429). Espere um pouco.' };
+let _imgm = { t: 0, list: [] };
+const IMG_TOKENS_EST = 1300;   // modelo que cobra por token gasta uns 1300 tokens por imagem 1024x1024 (estimativa)
+const imgPrice = m => {   // [pollen estimado por imagem ou null, texto]
+    const pr = m.pricing || {}, p = Number(pr.completionImageTokens); if (pr.completionImageTokens == null || !isFinite(p)) return [null, 'preco nao informado'];
+    if (p === 0) return [0, 'gratis'];
+    const u = (m.pricing_units || {}).completionImageTokens || {};
+    if (m.flat_rate) { if (u.unit === 'megapixel') { const est = p * Number(u.quantity || 1); return [est, '~' + Number(est.toPrecision(3)) + ' pollen por megapixel']; } return [p, Number(p.toPrecision(3)) + ' pollen por imagem']; }
+    const est = p * IMG_TOKENS_EST; return [est, '~' + Number(est.toPrecision(3)) + ' pollen por imagem (cobra por token, varia)'];
+};
+async function imageModels(force) {   // todos os modelos de imagem do Pollinations, com preco e descricao prontos (igual ao app.py)
+    if (!force && _imgm.list.length && Date.now() - _imgm.t < 1200000) return _imgm.list;
+    const r = await fetchT(POL_API + '/image/models', { headers: { Accept: 'application/json' } }, 30000, 'O Pollinations'); const data = await r.json(); const out = [];
+    for (const m of (Array.isArray(data) ? data : [])) {
+        if (!m.name || !(m.output_modalities || ['image']).includes('image')) continue;
+        const [est, txt] = imgPrice(m), h = m.health || {};
+        out.push({ id: m.name, title: m.title || m.name, desc: String(m.description || '').replace(/\s*More at https?:\/\/\S+/, '').trim().slice(0, 300), pub: m.publisher || '', community: !!m.community, paid: !!m.paid_only, status: h.status || 'unknown', ok: Math.round(Number(h.success_rate || 0)), edit: (m.input_modalities || []).includes('image'), price: est, priceTxt: txt });
+    }
+    const rank = { healthy: 0, degraded: 1, unknown: 2, down: 3 };
+    out.sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.paid - b.paid || (a.price ?? 9e9) - (b.price ?? 9e9) || a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+    if (out.length) _imgm = { t: Date.now(), list: out };
+    return out;
+}
+async function imgPickModel(model, edit) {
+    model = String(model || ''); const def = edit ? IMG_EDIT_MODELS[0] : IMG_MODELS[0];
+    let lst = []; try { lst = await imageModels(); } catch (e) { /* sem lista: aceita o id se tiver cara de modelo */ }
+    if (lst.length) return lst.some(m => m.id === model && (m.edit || !edit)) ? model : def;
+    return /^[\w.\-/:]{3,120}$/.test(model) ? model : def;
+}
 async function polAudioPost(path, body, contentType, method = 'POST', timeoutMs = 60000) {
     const cfg = await loadConfig(), keys = [...new Set([(cfg.pollinations_api_key || '').trim()].concat(String(cfg.pollinations_api_key_backup || '').split(/[\s,;]+/)).filter(Boolean))];
     if (!keys.length) throw new Error('Precisa da chave do Pollinations (Configuracoes > Chaves de API).');
@@ -651,6 +679,7 @@ const ROUTES = {
     'GET /api/app_options': () => json({ frozen: true, start_with_terminal: false, terminal_open: false, start_with_windows: false, remote_enabled: false, tray: false, tray_available: false, auto_update_models: false, log_full: false, models_updated_at: 0, model_update: {} }),
     'POST /api/app_options': () => json({ ok: true }),
     'GET /api/usage': async () => json((await loadConfig()).usage || {}),
+    'GET /api/image_models': async () => { try { return json({ models: await imageModels() }); } catch (e) { return json({ error: String(e.message || e).slice(0, 200) }, 502); } },
     'GET /api/check_pending': () => json({ cmd: '' }),
     'POST /api/resolve_pending': () => json({ ok: true }),
     'GET /api/metrics': () => json({ vram_used: null, vram_total: null, vram: null, gpu: null, vram_warn: '', generation_active: false, alert: { id: 0 } }),
@@ -716,7 +745,7 @@ const ROUTES = {
     'POST /api/image': async (u, b) => {   // texto -> imagem (/imagem no chat), igual ao app.py
         try {
             const prompt = String((b && b.prompt) || '').replace(/\s+/g, ' ').trim().slice(0, 1500); if (!prompt) return json({ error: 'Descreva a imagem. Ex.: /imagem um gato astronauta' }, 502);
-            const model = IMG_MODELS.includes(b.model) ? b.model : IMG_MODELS[0], [w, h] = IMG_SIZES[b.size] || IMG_SIZES.quadrada;
+            const model = await imgPickModel(b.model, false), [w, h] = IMG_SIZES[b.size] || IMG_SIZES.quadrada;
             const q = new URLSearchParams({ model, width: w, height: h, nologo: 'true', seed: 1 + Math.floor(Math.random() * 2147483646) });
             const r = await polAudioPost('/image/' + encodeURIComponent(prompt) + '?' + q, null, '', 'GET', 150000);
             const mime = (r.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase(); if (!mime.startsWith('image/')) return json({ error: 'O Pollinations nao devolveu uma imagem.' }, 502);
@@ -729,7 +758,7 @@ const ROUTES = {
             const prompt = String((b && b.prompt) || '').replace(/\s+/g, ' ').trim().slice(0, 2000); if (!prompt) return json({ error: 'Diga o que mudar na imagem.' }, 502);
             const image = String((b && b.image) || ''); if (!/^data:image\/(?:png|jpe?g|webp);base64,/.test(image)) return json({ error: 'Imagem invalida (use PNG, JPG ou WebP).' }, 502);
             if (image.length > 14000000) return json({ error: 'Imagem grande demais para editar.' }, 502);
-            const model = IMG_EDIT_MODELS.includes(b.model) ? b.model : IMG_EDIT_MODELS[0], body = { model, prompt, image: [{ image_url: image }], n: 1, response_format: 'b64_json' };
+            const model = await imgPickModel(b.model, true), body = { model, prompt, image: [{ image_url: image }], n: 1, response_format: 'b64_json' };
             const m = /^(\d{2,4})x(\d{2,4})$/.exec(String(b.size || '')); if (m && +m[1] >= 256 && +m[1] <= 2048 && +m[2] >= 256 && +m[2] <= 2048) body.size = m[0];
             const r = await polAudioPost('/v1/images/edits', JSON.stringify(body), 'application/json', 'POST', 240000);
             const it = (((await r.json()) || {}).data || [{}])[0] || {};

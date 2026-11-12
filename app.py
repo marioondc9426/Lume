@@ -2873,11 +2873,52 @@ def pol_audio_post(path, body, content_type, cfg, timeout=60, method="POST"):
 IMG_MODELS = ("tongyi-mai/z-image-turbo", "black-forest-labs/flux.1.1-pro", "microsoft/mai-image-2.6-flash", "microsoft/mai-image-2.6")
 IMG_SIZES = {"quadrada": (1024, 1024), "retrato": (832, 1216), "paisagem": (1216, 832)}
 
+_imgm = {"t": 0, "list": []}
+IMG_TOKENS_EST = 1300   # um modelo que cobra por token gasta uns 1300 tokens de saida por imagem 1024x1024 (estimativa)
+
+def _img_price(m):
+    """(pollen estimado por imagem ou None, texto para mostrar)"""
+    pr = m.get("pricing") or {}
+    try: p = float(pr.get("completionImageTokens"))
+    except (TypeError, ValueError): return None, "preco nao informado"
+    if p == 0: return 0.0, "gratis"
+    u = ((m.get("pricing_units") or {}).get("completionImageTokens") or {})
+    if m.get("flat_rate"):
+        if u.get("unit") == "megapixel": est = p * float(u.get("quantity") or 1); return est, "~%.3g pollen por megapixel" % est
+        return p, "%.3g pollen por imagem" % p
+    est = p * IMG_TOKENS_EST
+    return est, "~%.3g pollen por imagem (cobra por token, varia)" % est
+
+def image_models(force=False):
+    """Todos os modelos de imagem do Pollinations (a lista oficial /image/models), ja com preco e descricao prontos para a janela de escolha."""
+    if not force and _imgm["list"] and time.time() - _imgm["t"] < 1200: return _imgm["list"]
+    req = urllib.request.Request(POL_API + "/image/models", headers={"User-Agent": "lume-app", "Accept": "application/json"})
+    with _cloud_open(req, "O Pollinations", timeout=30) as r: data = json.load(r)
+    out = []
+    for m in (data if isinstance(data, list) else []):
+        mid = m.get("name")
+        if not mid or "image" not in (m.get("output_modalities") or ["image"]): continue
+        est, txt = _img_price(m); h = m.get("health") or {}
+        out.append({"id": mid, "title": m.get("title") or mid, "desc": re.sub(r"\s*More at https?://\S+", "", str(m.get("description") or "")).strip()[:300], "pub": m.get("publisher") or "", "community": bool(m.get("community")),
+                    "paid": bool(m.get("paid_only")), "status": h.get("status") or "unknown", "ok": round(float(h.get("success_rate") or 0)), "edit": "image" in (m.get("input_modalities") or []), "price": est, "priceTxt": txt})
+    rank = {"healthy": 0, "degraded": 1, "unknown": 2, "down": 3}
+    out.sort(key=lambda x: (rank.get(x["status"], 2), x["paid"], x["price"] if x["price"] is not None else 9e9, x["title"].lower()))
+    if out: _imgm.update(t=time.time(), list=out)
+    return out
+
+def _img_pick_model(model, edit=False):
+    model = str(model or "")
+    default = IMG_EDIT_MODELS[0] if edit else IMG_MODELS[0]
+    try: lst = image_models()
+    except Exception: lst = []
+    if lst: return model if any(m["id"] == model and (m["edit"] or not edit) for m in lst) else default
+    return model if re.fullmatch(r"[\w.\-/:]{3,120}", model) else default
+
 def pol_image(prompt, opts, cfg):
     """Texto -> imagem. opts: model (IMG_MODELS), size (IMG_SIZES). Devolve a imagem como data URL."""
     prompt = re.sub(r"\s+", " ", str(prompt or "")).strip()[:1500]
     if not prompt: raise Exception("Descreva a imagem. Ex.: /imagem um gato astronauta")
-    model = opts.get("model") if opts.get("model") in IMG_MODELS else IMG_MODELS[0]
+    model = _img_pick_model(opts.get("model"))
     w, h = IMG_SIZES.get(opts.get("size"), IMG_SIZES["quadrada"])
     q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "nologo": "true", "seed": secrets.randbelow(2**31 - 1) + 1})
     data, mime = pol_audio_post("/image/" + urllib.parse.quote(prompt, safe="") + "?" + q, None, "", cfg, timeout=150, method="GET")
@@ -2900,7 +2941,7 @@ def pol_image_edit(prompt, image, opts, cfg):
     image = str(image or "")
     if not re.match(r"data:image/(?:png|jpe?g|webp);base64,", image): raise Exception("Imagem invalida (use PNG, JPG ou WebP).")
     if len(image) > 14_000_000: raise Exception("Imagem grande demais para editar.")
-    model = opts.get("model") if opts.get("model") in IMG_EDIT_MODELS else IMG_EDIT_MODELS[0]
+    model = _img_pick_model(opts.get("model"), edit=True)
     body = {"model": model, "prompt": prompt, "image": [{"image_url": image}], "n": 1, "response_format": "b64_json"}
     m = re.fullmatch(r"(\d{2,4})x(\d{2,4})", str(opts.get("size") or ""))
     if m and 256 <= int(m.group(1)) <= 2048 and 256 <= int(m.group(2)) <= 2048: body["size"] = m.group(0)
@@ -3449,6 +3490,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p == '/api/app_options':
             if not local: return self.send_json({"error": "local_only"}, 403)
             return self.send_json(app_options())
+        if p == '/api/image_models':   # janela de escolha do modelo de imagem (ferramenta de imagem da IA, /imagem e Editar)
+            try: return self.send_json({"models": image_models()})
+            except Exception as e: return self.send_json({"error": str(e)[:200]}, 502)
         if p == '/api/ui_rev':   # a interface pergunta daqui a pouco se algum arquivo dela mudou (so rodando do codigo-fonte)
             return self.send_json({"dev": bool(local and dev_enabled()), "rev": ui_rev() if local and dev_enabled() else "", "busy": bool(gens_active), "updated": bool(UPDATED_AT and time.time() - UPDATED_AT < 90), "pending": bool(DEV_PENDING["on"])})
         if p == '/api/browser/status':
