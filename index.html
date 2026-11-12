@@ -5751,8 +5751,9 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         }
         // salvar um arquivo de texto: no PC baixa; no iPhone abre a folha de compartilhar (Salvar em Arquivos) se o app nativo for novo o bastante
         function saveTextFile(name, text) {
+            if (window.__LUME_ANDROID && window.LumeAndroid && window.LumeAndroid.share) { window.LumeAndroid.share(name, text); return; }   // Android: folha de compartilhar (Salvar em Arquivos, Drive...)
             if (window.__LUME_IOS && (window.__LUME_NATIVE || 0) >= 2 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lume) { window.webkit.messageHandlers.lume.postMessage({ share: { name, text } }); return; }
-            if (window.__LUME_IOS) showInfo(tr('Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.'));
+            if (window.__LUME_IOS && !window.__LUME_ANDROID) showInfo(tr('Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.'));
             const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         }
         async function exportAccounts(all) {

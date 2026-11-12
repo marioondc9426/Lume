@@ -48,3 +48,8 @@ panel_models.json
 
 # lista de conferencia pessoal do dono: so local
 CHECKLIST.md
+
+# Android: arquivos locais e gerados
+android/local.properties
+android/.gradle/
+android/app/src/main/assets/www/

@@ -4,7 +4,9 @@ Escreve tambem version.json (quando foi montado) e manifest.json (lista de arqui
 import json, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 ARGS = sys.argv[1:]
-WWW = os.path.abspath(ARGS[ARGS.index("--out") + 1]) if "--out" in ARGS else os.path.join(HERE, "www")
+ANDROID = "--android" in ARGS   # mesma pagina e mesmo backend, so troca as palavras "iPhone" e marca o ambiente
+DEF = os.path.join(ROOT, "android", "app", "src", "main", "assets", "www") if ANDROID else os.path.join(HERE, "www")
+WWW = os.path.abspath(ARGS[ARGS.index("--out") + 1]) if "--out" in ARGS else DEF
 shutil.rmtree(WWW, ignore_errors=True); os.makedirs(WWW)
 
 html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
@@ -14,7 +16,12 @@ for a, b in (("<b>Modelos locais e na nuvem</b><span>Rode no seu PC com o Ollama
              ("<span>A IA pesquisa na web, lê PDFs e textos e entende imagens.</span>", "<span>A IA pesquisa na web, lê arquivos de texto e entende imagens.</span>")):
     assert a in html, a[:40]; html = html.replace(a, b, 1)
 html = html.replace("Digite... (Shift+Enter quebra a linha, / para comandos)", "Digite sua mensagem...").replace("Type... (Shift+Enter for a new line, / for commands)", "Type a message...")   # no iPhone nao ha Shift+Enter
-inject = '<script src="libs/providers.js"></script><script src="backend-data.js"></script><script src="lume-backend.js"></script>'   # o registro de provedores vem antes do backend
+if ANDROID:
+    for a, b in (("Converse com modelos da nuvem direto no iPhone", "Converse com modelos da nuvem direto no celular"),):
+        html = html.replace(a, b, 1)
+    html = html.replace("Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.", "Para salvar arquivos, atualize o app do Lume.")
+mark = '<script>window.__LUME_ANDROID=1;window.__LUME_NATIVE=2;</script>' if ANDROID else ''
+inject = mark + '<script src="libs/providers.js"></script><script src="backend-data.js"></script><script src="lume-backend.js"></script>'   # o registro de provedores vem antes do backend
 assert html.count("<head>") == 1, "esperava uma tag <head>"
 html = html.replace("<head>", "<head>" + inject, 1)                  # antes de qualquer script da pagina: o fetch ja nasce trocado
 open(os.path.join(WWW, "index.html"), "w", encoding="utf-8").write(html)
@@ -32,7 +39,7 @@ json.dump({"built": built, "version": version, "min_native": 1, "files": [{"p": 
 
 # icone do app (1024x1024, sem transparencia)
 try:
-    if "--no-icon" in ARGS: raise RuntimeError("--no-icon")
+    if "--no-icon" in ARGS or ANDROID: raise RuntimeError("--no-icon")
     from PIL import Image
     png = os.path.join(ROOT, "icons", "lume-mobile.png")   # ja e quadrada e opaca (o iOS arredonda os cantos sozinho)
     cat = os.path.join(HERE, "Lume", "Assets.xcassets"); app = os.path.join(cat, "AppIcon.appiconset"); os.makedirs(app, exist_ok=True)
