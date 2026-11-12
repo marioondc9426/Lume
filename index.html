@@ -179,7 +179,9 @@
 
         .img-menu { position: fixed; z-index: 9500; min-width: 230px; max-width: calc(100vw - 20px); padding: 6px; border-radius: 14px; background: var(--bg-sidebar, #202024); border: 1px solid var(--border-color); box-shadow: 0 12px 34px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 2px; }
         .img-menu button { text-align: left; border: 0; background: transparent; color: var(--text-main); font: inherit; font-size: .92em; padding: 9px 12px; border-radius: 9px; cursor: pointer; } .img-menu button:hover { background: var(--hover, rgba(128,128,128,.16)); } .img-menu .im-sub { padding-left: 30px; font-size: .88em; color: var(--text-muted); }
+        * { -webkit-tap-highlight-color: transparent; }   /* Android/iPhone: sem o retangulo azul a cada toque */
         #img-quick { display: none; }
+        body[data-tab="image"] #img-quick .cs-btn { height: 34px; padding: 0 12px; border-radius: 999px; font-size: .85em; max-width: 46vw; }
         body[data-tab="image"] #img-quick { display: flex; gap: 6px; grid-area: model; align-items: center; min-width: 0; }
         body[data-tab="image"] #img-quick select { height: 34px; max-width: 46vw; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-input, rgba(128,128,128,.12)); color: var(--text-main); font: inherit; font-size: .85em; }
         body[data-tab="image"] #model-select, body[data-tab="image"] .controls > .toggle-container[title="Pensar"] { display: none !important; }
@@ -5103,7 +5105,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             refreshSettingsLayout();
         }
         // ---------- dropdown proprio: no lugar da lista nativa do navegador (cinza, fora do tema, cortada), a lista abre no estilo do Lume; o <select> continua la (escondido) e recebe o valor e o evento "change" ----------
-        const CS_ROOTS = '#settings-modal, #model-select, .lu-ov, .lu-embed';
+        const CS_ROOTS = '#settings-modal, #model-select, #img-quick, .lu-ov, .lu-embed';
         let csPop = null, csCur = null;
         function csClose() { if (csPop) { csPop.remove(); csPop = null; } if (csCur) { csCur.btn.classList.remove('open'); csCur = null; } }
         function csPick(sel, i) { sel.selectedIndex = i; sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); }
