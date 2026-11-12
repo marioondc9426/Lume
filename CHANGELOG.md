@@ -7,7 +7,7 @@ Como numerar:
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
 ## v4.0.01 (em desenvolvimento)
-- **Configurações do celular em duas telas:** primeiro a lista de categorias (Geral, Chat, Code, Aparência, Chaves de API...), tocando abre só as opções daquela categoria, com botão "‹ Configurações" para voltar. A busca mostra os resultados de todas as categorias. Vale para iPhone, Android e janela estreita; no PC continua o menu lateral.
+- **Configurações do celular em duas telas:** primeiro a lista de categorias (Geral, Chat, Code, Aparência, Chaves de API...), tocando abre só as opções daquela categoria, com botão "‹ Configurações" para voltar. A busca mostra os resultados de todas as categorias. Vale para iPhone, Android e janela estreita; no PC continua o menu lateral. No celular a folha das Configurações ocupa a tela toda (cabem todas as categorias sem rolar).
 - **Configurações no celular (iPhone, Android e navegador estreito):** os cartões ficavam amontoados uns em cima dos outros (o mosaico só era medido no menu de seções do PC). Agora é uma coluna só, com os cartões na largura toda.
 - **Versão Android (.apk):** o mesmo `index.html` dentro de um WebView, com o mesmo `lume-backend.js` do iPhone (modelos da nuvem e Ollama do PC; sem Code, rodar código e túnel). Pasta `android/`, `python ios/build_www.py --android` e workflow `Android (APK)` no GitHub. Testado numa VM com Android 15: abre, conversa e modelo escolhido persistem ao reabrir.
 - **Pollinations: tirados 5 modelos que a comunidade removeu do catálogo** (vendouple/DeepSeek V4 Flash, CloudCompile/Reflection Beam 1.0, YoannDev90/Beam, sonofstrange/GPT 6.1 Sol Quest e scriptsnsenses-sys/Gemini 3.1 Pro). Antes eles ainda apareciam no seletor e davam erro.

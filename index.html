@@ -1063,6 +1063,10 @@
         body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item { display: flex; align-items: center; gap: 14px; width: 100%; padding: 15px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent); background: var(--seg-bg, rgba(128,128,128,.10)); color: var(--text-main); font-size: 1em; font-weight: 550; text-align: left; cursor: pointer; }
         body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item svg { width: 22px; height: 22px; stroke: var(--accent); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
         body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item::after { content: "›"; margin-left: auto; font-size: 1.5em; line-height: 1; color: var(--text-muted); }
+        body[data-ui="modern"] #settings-modal.set-m #set-nav .sn-item:is(.on, :hover, :focus, :active) { background: var(--seg-bg, rgba(128,128,128,.10)); color: var(--text-main); }
+        body[data-ui="modern"] #settings-modal.set-m { inset: 0; align-items: stretch; justify-content: stretch; background: var(--bg-main); }   /* celular: a folha ocupa a tela toda */
+        body[data-ui="modern"] #settings-modal.set-m .modal-content { width: 100% !important; max-width: none !important; height: 100% !important; max-height: none !important; border-radius: 0 !important; border: 0 !important; box-shadow: none; padding: calc(16px + env(safe-area-inset-top)) 16px 96px !important; overflow-y: auto; box-sizing: border-box; }
+        body[data-ui="modern"] #settings-modal.set-m .modal-content > h2 { padding: 4px 0 14px; }
         body[data-ui="modern"] #settings-modal.set-m #set-general > .section-title { display: none !important; }
         body[data-ui="modern"] #settings-modal.set-m[data-mview="list"] :is(#set-general, #set-server, .set-tabs, #settings-save, #storage-row) { display: none !important; }
         body[data-ui="modern"] #settings-modal.set-m[data-mview="detail"] :is(#set-nav, .set-tabs, #acct-row, #storage-row) { display: none !important; }
@@ -4667,7 +4671,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         const mobSet = () => !config.uiLegacy && (innerWidth <= 760 || !!window.__LUME_IOS);   // celular: Configuracoes em duas telas
         function setMView(v) {   // "list" = categorias, "detail" = as opcoes de uma categoria, "search" = resultados da busca
             const m = $('settings-modal'); if (!m) return;
-            m.classList.add('set-m'); m.dataset.mview = v;
+            m.classList.add('set-m'); m.dataset.mview = v; if (v === 'list') document.querySelectorAll('#set-nav .sn-item.on').forEach(b => b.classList.remove('on'));   // na lista nenhuma categoria fica "selecionada"
             const h = m.querySelector('.modal-content > h2'), cur = setSecs.find(x => x.id === setActive);
             if (h) h.textContent = tr(v === 'detail' ? (setActive === 'servidor' ? 'Servidor' : (cur ? cur.label : 'Configurações')) : 'Configurações');
             const b = $('set-back'); if (b && b.lastElementChild) b.lastElementChild.textContent = tr('Configurações');
