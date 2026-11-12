@@ -1,11 +1,12 @@
 """Monta ios/www (a pagina do app) e o icone a partir do index.html, icons/ e fonts/ da raiz.
-Uso: python ios/build_www.py [--out PASTA] [--no-icon]   (depois: cd ios && xcodegen generate)
+Uso: python ios/build_www.py [--android | --web] [--out PASTA] [--no-icon]   (depois: cd ios && xcodegen generate)
 Escreve tambem version.json (quando foi montado) e manifest.json (lista de arquivos): o app compara e se atualiza sozinho."""
 import json, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 ARGS = sys.argv[1:]
 ANDROID = "--android" in ARGS   # mesma pagina e mesmo backend, so troca as palavras "iPhone" e marca o ambiente
-DEF = os.path.join(ROOT, "mobile", "www") if ANDROID else os.path.join(HERE, "www")
+WEB = "--web" in ARGS   # versao 100% web (site estatico + PWA): a mesma pagina com o backend dentro dela, sem app e sem servidor
+DEF = os.path.join(ROOT, "mobile", "www") if ANDROID else os.path.join(ROOT, "web") if WEB else os.path.join(HERE, "www")
 WWW = os.path.abspath(ARGS[ARGS.index("--out") + 1]) if "--out" in ARGS else DEF
 shutil.rmtree(WWW, ignore_errors=True); os.makedirs(WWW)
 
@@ -20,8 +21,15 @@ if ANDROID:
     for a, b in (("Converse com modelos da nuvem direto no iPhone", "Converse com modelos da nuvem direto no celular"),):
         html = html.replace(a, b, 1)
     html = html.replace("Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.", "Para salvar arquivos, atualize o app do Lume.")
+    html = html.replace("Chat with cloud models right on your iPhone", "Chat with cloud models right on your phone")
+if WEB:
+    html = html.replace("Converse com modelos da nuvem direto no iPhone, sem PC ligado. Se quiser, conecte ao Ollama do seu PC.", "Converse com modelos da nuvem direto no navegador, sem instalar nada. Suas conversas e chaves ficam só neste navegador.")
+    html = html.replace("Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.", "Não consegui salvar o arquivo neste navegador.")
+    html = html.replace("Chat with cloud models right on your iPhone, no PC needed. Optionally connect to the Ollama on your PC.", "Chat with cloud models right in your browser, nothing to install. Your chats and keys stay in this browser only.")
+    html = html.replace("<head>", '<head><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1b1b1f"><link rel="apple-touch-icon" href="pwa-192.png"><script>if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });</script>', 1)
 mark = '<script>window.__LUME_ANDROID=1;window.__LUME_NATIVE=2;</script>' if ANDROID else ''
-native = '<script src="android-native.js"></script>' if ANDROID else ''   # botao voltar, salvar arquivo (Capacitor)
+native = '<script src="android-native.js"></script>' if ANDROID else ''
+if WEB: native = '<script>(function () { var h = document.documentElement; h.classList.add("lume-web"); window.__LUME_WEB = 1; function f() { h.classList.toggle("is-ios", innerWidth <= 760); } f(); addEventListener("resize", f); })();</script>'   # site: no celular vale o layout do app (is-ios); em tela larga, o do PC   # botao voltar, salvar arquivo (Capacitor)
 inject = mark + '<script src="libs/providers.js"></script><script src="backend-data.js"></script><script src="lume-backend.js"></script>' + native   # o registro de provedores vem antes do backend
 assert html.count("<head>") == 1, "esperava uma tag <head>"
 html = html.replace("<head>", "<head>" + inject, 1)                  # antes de qualquer script da pagina: o fetch ja nasce trocado
@@ -32,6 +40,22 @@ for d in ("icons", "fonts", "libs", "sounds"):
     if not os.path.isdir(src): continue   # sounds/ so existe se voce colocou os sons la
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("originals", "*.ico"))
 
+if WEB:   # PWA: instalavel, abre offline (a rede ganha; o cache so cobre a falta dela)
+    json.dump({"name": "Lume", "short_name": "Lume", "description": "Chat de IA, voz e imagens direto no navegador", "start_url": ".", "scope": ".", "display": "standalone", "background_color": "#1b1b1f", "theme_color": "#1b1b1f", "lang": "pt-BR",
+               "icons": [{"src": "pwa-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "pwa-512.png", "sizes": "512x512", "type": "image/png"}, {"src": "pwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}, open(os.path.join(WWW, "manifest.webmanifest"), "w"))
+    open(os.path.join(WWW, "sw.js"), "w", encoding="utf-8").write("""const C = 'lume-web-%d';
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => {
+    const r = e.request; if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;   // so os arquivos do proprio site; as APIs dos provedores nunca passam por aqui
+    e.respondWith(fetch(r).then(res => { if (res.ok) { const cp = res.clone(); caches.open(C).then(c => c.put(r, cp)); } return res; }).catch(() => caches.match(r)));
+});
+""" % int(time.time()))
+    try:
+        from PIL import Image
+        for n in (192, 512): Image.open(os.path.join(ROOT, "icons", "lume-mobile.png")).convert("RGB").resize((n, n), Image.LANCZOS).save(os.path.join(WWW, "pwa-%d.png" % n))
+    except Exception as e: print("sem icones do PWA:", e, file=sys.stderr)
+
 # versao e lista de arquivos (o app compara "built" com a que ele tem)
 built = int(time.time()); version = (os.environ.get("GITHUB_SHA") or "local")[:7]
 json.dump({"built": built, "version": version}, open(os.path.join(WWW, "version.json"), "w"))
@@ -40,7 +64,7 @@ json.dump({"built": built, "version": version, "min_native": 1, "files": [{"p": 
 
 # icone do app (1024x1024, sem transparencia)
 try:
-    if "--no-icon" in ARGS or ANDROID: raise RuntimeError("--no-icon")
+    if "--no-icon" in ARGS or ANDROID or WEB: raise RuntimeError("--no-icon")
     from PIL import Image
     png = os.path.join(ROOT, "icons", "lume-mobile.png")   # ja e quadrada e opaca (o iOS arredonda os cantos sozinho)
     cat = os.path.join(HERE, "Lume", "Assets.xcassets"); app = os.path.join(cat, "AppIcon.appiconset"); os.makedirs(app, exist_ok=True)

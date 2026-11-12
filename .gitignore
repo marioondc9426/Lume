@@ -57,3 +57,6 @@ mobile/android/.gradle/
 mobile/android/app/src/main/assets/public/
 mobile/android/app/src/main/assets/capacitor.config.json
 mobile/android/app/src/main/assets/capacitor.plugins.json
+
+# versao web (gerada por ios/build_www.py --web)
+web/
