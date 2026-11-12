@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.Lume" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/lume_bg</item>
-        <item name="android:statusBarColor">@color/lume_bg</item>
-        <item name="android:navigationBarColor">@color/lume_bg</item>
-    </style>
-    <color name="lume_bg">#1B1B1F</color>
-</resources>

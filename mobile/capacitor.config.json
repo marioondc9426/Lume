@@ -1,0 +1,12 @@
+{
+  "appId": "com.lume.app",
+  "appName": "Lume",
+  "webDir": "www",
+  "backgroundColor": "#1B1B1F",
+  "android": { "allowMixedContent": true },
+  "server": { "androidScheme": "https", "cleartext": true },
+  "plugins": {
+    "Keyboard": { "resize": "body", "resizeOnFullScreen": true },
+    "StatusBar": { "style": "DARK", "backgroundColor": "#1B1B1F", "overlaysWebView": false }
+  }
+}

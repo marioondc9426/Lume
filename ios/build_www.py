@@ -5,7 +5,7 @@ import json, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 ARGS = sys.argv[1:]
 ANDROID = "--android" in ARGS   # mesma pagina e mesmo backend, so troca as palavras "iPhone" e marca o ambiente
-DEF = os.path.join(ROOT, "android", "app", "src", "main", "assets", "www") if ANDROID else os.path.join(HERE, "www")
+DEF = os.path.join(ROOT, "mobile", "www") if ANDROID else os.path.join(HERE, "www")
 WWW = os.path.abspath(ARGS[ARGS.index("--out") + 1]) if "--out" in ARGS else DEF
 shutil.rmtree(WWW, ignore_errors=True); os.makedirs(WWW)
 
@@ -21,11 +21,12 @@ if ANDROID:
         html = html.replace(a, b, 1)
     html = html.replace("Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.", "Para salvar arquivos, atualize o app do Lume.")
 mark = '<script>window.__LUME_ANDROID=1;window.__LUME_NATIVE=2;</script>' if ANDROID else ''
-inject = mark + '<script src="libs/providers.js"></script><script src="backend-data.js"></script><script src="lume-backend.js"></script>'   # o registro de provedores vem antes do backend
+native = '<script src="android-native.js"></script>' if ANDROID else ''   # botao voltar, salvar arquivo (Capacitor)
+inject = mark + '<script src="libs/providers.js"></script><script src="backend-data.js"></script><script src="lume-backend.js"></script>' + native   # o registro de provedores vem antes do backend
 assert html.count("<head>") == 1, "esperava uma tag <head>"
 html = html.replace("<head>", "<head>" + inject, 1)                  # antes de qualquer script da pagina: o fetch ja nasce trocado
 open(os.path.join(WWW, "index.html"), "w", encoding="utf-8").write(html)
-for f in ("backend-data.js", "lume-backend.js"): shutil.copy2(os.path.join(HERE, f), WWW)
+for f in ("backend-data.js", "lume-backend.js") + (("android-native.js",) if ANDROID else ()): shutil.copy2(os.path.join(HERE, f), WWW)
 for d in ("icons", "fonts", "libs", "sounds"):
     src = os.path.join(ROOT, d); dst = os.path.join(WWW, d)
     if not os.path.isdir(src): continue   # sounds/ so existe se voce colocou os sons la
