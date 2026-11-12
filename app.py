@@ -2885,6 +2885,34 @@ def pol_image(prompt, opts, cfg):
     if not mime.startswith("image/"): raise Exception("O Pollinations nao devolveu uma imagem.")
     return "data:" + mime + ";base64," + base64.b64encode(data).decode("ascii")
 
+IMG_EDIT_MODELS = ("black-forest-labs/flux.1-kontext-pro", "microsoft/mai-image-2.6-flash", "black-forest-labs/flux.2-klein-4b")
+
+def _img_mime(b):
+    if b[:3] == b"\xff\xd8\xff": return "image/jpeg"
+    if b[:8] == b"\x89PNG\r\n\x1a\n": return "image/png"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP": return "image/webp"
+    return ""
+
+def pol_image_edit(prompt, image, opts, cfg):
+    """Editar uma imagem (mudar, tirar o fundo, estilo, melhorar a qualidade). opts: model (IMG_EDIT_MODELS), size (LARGURAxALTURA). Devolve a imagem nova como data URL."""
+    prompt = re.sub(r"\s+", " ", str(prompt or "")).strip()[:2000]
+    if not prompt: raise Exception("Diga o que mudar na imagem.")
+    image = str(image or "")
+    if not re.match(r"data:image/(?:png|jpe?g|webp);base64,", image): raise Exception("Imagem invalida (use PNG, JPG ou WebP).")
+    if len(image) > 14_000_000: raise Exception("Imagem grande demais para editar.")
+    model = opts.get("model") if opts.get("model") in IMG_EDIT_MODELS else IMG_EDIT_MODELS[0]
+    body = {"model": model, "prompt": prompt, "image": [{"image_url": image}], "n": 1, "response_format": "b64_json"}
+    m = re.fullmatch(r"(\d{2,4})x(\d{2,4})", str(opts.get("size") or ""))
+    if m and 256 <= int(m.group(1)) <= 2048 and 256 <= int(m.group(2)) <= 2048: body["size"] = m.group(0)
+    raw, _ = pol_audio_post("/v1/images/edits", json.dumps(body).encode("utf-8"), "application/json", cfg, timeout=240)
+    try: it = (json.loads(raw).get("data") or [{}])[0]
+    except (ValueError, AttributeError): raise Exception("O Pollinations respondeu de um jeito inesperado.")
+    if it.get("b64_json"): data = base64.b64decode(it["b64_json"])
+    elif str(it.get("url") or "").startswith("https://"):
+        with _cloud_open(urllib.request.Request(it["url"], headers={"User-Agent": "lume-app"}), "O Pollinations", timeout=120) as r: data = r.read()
+    else: raise Exception("O Pollinations nao devolveu a imagem editada.")
+    return "data:" + (_img_mime(data) or "image/png") + ";base64," + base64.b64encode(data).decode("ascii")
+
 def pol_tts(text, opts, cfg):
     """Texto -> audio mp3. opts: model (TTS_MODELS), voice. Devolve (bytes, mime)."""
     text = re.sub(r"\s+", " ", str(text or "")).strip()[:4000]
@@ -3728,6 +3756,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type', mime); self.send_header('Content-Length', str(len(audio))); self.end_headers(); self.wfile.write(audio); return
         if p == '/api/image':
             try: img = pol_image(data.get("prompt"), data, load_config())
+            except Exception as e: return self.send_json({"error": str(e)[:200]}, 502)
+            return self.send_json({"image": img})
+        if p == '/api/image_edit':
+            try: img = pol_image_edit(data.get("prompt"), data.get("image"), data, load_config())
             except Exception as e: return self.send_json({"error": str(e)[:200]}, 502)
             return self.send_json({"image": img})
         if p == '/api/stt':

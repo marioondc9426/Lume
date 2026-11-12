@@ -296,6 +296,7 @@ async function* sseChat(resp, t0, errMap, firstMs, idleMs) {
 // ---- voz (Pollinations): STT = fala -> texto, TTS = texto -> fala
 const STT_MODELS = ['openai/whisper-large-v3', 'openai/gpt-transcribe', 'microsoft/mai-transcribe-2'], TTS_MODELS = ['openai/tts-1', 'openai/tts-1-hd', 'microsoft/mai-voice-2.1', 'microsoft/mai-voice-2.1-flash'];
 const IMG_MODELS = ['tongyi-mai/z-image-turbo', 'black-forest-labs/flux.1.1-pro', 'microsoft/mai-image-2.6-flash', 'microsoft/mai-image-2.6'], IMG_SIZES = { quadrada: [1024, 1024], retrato: [832, 1216], paisagem: [1216, 832] };
+const IMG_EDIT_MODELS = ['black-forest-labs/flux.1-kontext-pro', 'microsoft/mai-image-2.6-flash', 'black-forest-labs/flux.2-klein-4b'];
 const POL_AUDIO_FAIL = { 401: 'Chave do Pollinations invalida (401).', 402: 'Saldo de pollen insuficiente (402).', 403: 'A chave do Pollinations nao tem permissao (403).', 429: 'Limite do Pollinations atingido (429). Espere um pouco.' };
 async function polAudioPost(path, body, contentType, method = 'POST', timeoutMs = 60000) {
     const cfg = await loadConfig(), keys = [...new Set([(cfg.pollinations_api_key || '').trim()].concat(String(cfg.pollinations_api_key_backup || '').split(/[\s,;]+/)).filter(Boolean))];
@@ -721,6 +722,23 @@ const ROUTES = {
             const mime = (r.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase(); if (!mime.startsWith('image/')) return json({ error: 'O Pollinations nao devolveu uma imagem.' }, 502);
             const bytes = new Uint8Array(await r.arrayBuffer()); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
             return json({ image: 'data:' + mime + ';base64,' + btoa(bin) });
+        } catch (e) { return json({ error: String(e.message || e).slice(0, 200) }, 502); }
+    },
+    'POST /api/image_edit': async (u, b) => {   // editar imagem (mudar, tirar fundo, estilo, melhorar), igual ao app.py
+        try {
+            const prompt = String((b && b.prompt) || '').replace(/\s+/g, ' ').trim().slice(0, 2000); if (!prompt) return json({ error: 'Diga o que mudar na imagem.' }, 502);
+            const image = String((b && b.image) || ''); if (!/^data:image\/(?:png|jpe?g|webp);base64,/.test(image)) return json({ error: 'Imagem invalida (use PNG, JPG ou WebP).' }, 502);
+            if (image.length > 14000000) return json({ error: 'Imagem grande demais para editar.' }, 502);
+            const model = IMG_EDIT_MODELS.includes(b.model) ? b.model : IMG_EDIT_MODELS[0], body = { model, prompt, image: [{ image_url: image }], n: 1, response_format: 'b64_json' };
+            const m = /^(\d{2,4})x(\d{2,4})$/.exec(String(b.size || '')); if (m && +m[1] >= 256 && +m[1] <= 2048 && +m[2] >= 256 && +m[2] <= 2048) body.size = m[0];
+            const r = await polAudioPost('/v1/images/edits', JSON.stringify(body), 'application/json', 'POST', 240000);
+            const it = (((await r.json()) || {}).data || [{}])[0] || {};
+            let bin;
+            if (it.b64_json) bin = it.b64_json;
+            else if (String(it.url || '').startsWith('https://')) { const ir = await fetchT(it.url, {}, 120000, 'O Pollinations'); const by = new Uint8Array(await ir.arrayBuffer()); let s = ''; for (let i = 0; i < by.length; i += 0x8000) s += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000)); bin = btoa(s); }
+            else return json({ error: 'O Pollinations nao devolveu a imagem editada.' }, 502);
+            const head = atob(bin.slice(0, 16)), mime = head.startsWith('\xff\xd8\xff') ? 'image/jpeg' : head.startsWith('\x89PNG') ? 'image/png' : head.startsWith('RIFF') ? 'image/webp' : 'image/png';
+            return json({ image: 'data:' + mime + ';base64,' + bin });
         } catch (e) { return json({ error: String(e.message || e).slice(0, 200) }, 502); }
     },
     'POST /api/stt': async (u, b) => {

@@ -177,11 +177,13 @@
         .loading-dots::after { content: ''; animation: dots 1.2s steps(4, end) infinite; }
         @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 
+        .img-menu { position: fixed; z-index: 9500; min-width: 230px; max-width: calc(100vw - 20px); padding: 6px; border-radius: 14px; background: var(--bg-sidebar, #202024); border: 1px solid var(--border-color); box-shadow: 0 12px 34px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 2px; }
+        .img-menu button { text-align: left; border: 0; background: transparent; color: var(--text-main); font: inherit; font-size: .92em; padding: 9px 12px; border-radius: 9px; cursor: pointer; } .img-menu button:hover { background: var(--hover, rgba(128,128,128,.16)); } .img-menu .im-sub { padding-left: 30px; font-size: .88em; color: var(--text-muted); }
         #img-quick { display: none; }
         body[data-tab="image"] #img-quick { display: flex; gap: 6px; grid-area: model; align-items: center; min-width: 0; }
         body[data-tab="image"] #img-quick select { height: 34px; max-width: 46vw; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-input, rgba(128,128,128,.12)); color: var(--text-main); font: inherit; font-size: .85em; }
         body[data-tab="image"] #model-select, body[data-tab="image"] .controls > .toggle-container[title="Pensar"] { display: none !important; }
-        .msg-images .img-act { display: flex; gap: 8px; margin-top: 6px; } .msg-images .img-act button { border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: .82em; cursor: pointer; } .msg-images .img-act button:hover { color: var(--text-main); }
+        .msg-images { flex-wrap: wrap; } .msg-images .img-act { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 8px; margin-top: 6px; } .msg-images .img-act button { border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: .82em; cursor: pointer; } .msg-images .img-act button:hover { color: var(--text-main); }
         #command-menu { position: absolute; bottom: 80px; left: 50%; transform: translateX(-50%); background: var(--bg-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; width: 350px; display: none; flex-direction: column; gap: 5px; z-index: 100; box-shadow: 0 10px 20px rgba(0,0,0,0.5); }
         .command-item { padding: 8px; cursor: pointer; border-radius: 4px; font-size: 0.9em; }
         .command-item:hover { background: var(--bg-input); }
@@ -1548,7 +1550,14 @@
                     <option value="paisagem">Paisagem</option>
                 </select>
             </div>
-            <span class="hint">Use /imagem e descreva o que quer. Precisa da chave do Pollinations. Cada imagem gasta um pouco de pollen.</span>
+            <div class="fg-sub"><label>Modelo de edição</label>
+                <select id="opt-imgeditmodel">
+                    <option value="black-forest-labs/flux.1-kontext-pro">FLUX Kontext Pro (edita bem)</option>
+                    <option value="microsoft/mai-image-2.6-flash">MAI Image 2.6 Flash (barato)</option>
+                    <option value="black-forest-labs/flux.2-klein-4b">FLUX.2 Klein 4B (rápido)</option>
+                </select>
+            </div>
+            <span class="hint">Use /imagem e descreva o que quer. Para editar, clique em "Editar" embaixo de uma imagem ou anexe uma na aba Imagens. Precisa da chave do Pollinations. Cada imagem gasta um pouco de pollen.</span>
         </div>
         <div class="form-group">
             <label>Comportamento</label>
@@ -1952,7 +1961,7 @@
             'Dividir o limite de contexto': 'Split the context limit',
             'Aplicar também à IA': 'Apply to the AI too',
             'Barra de contexto no topo': 'Context bar on top',
-            'Imagens': 'Images', 'Modelo de imagem': 'Image model', 'Formato': 'Format', 'Quadrada': 'Square', 'Retrato': 'Portrait', 'Paisagem': 'Landscape', 'Z-Image Turbo (rápido)': 'Z-Image Turbo (fast)',
+            'Imagens': 'Images', 'Modelo de edição': 'Edit model', 'Editar': 'Edit', 'Editar com um pedido…': 'Edit with a request…', 'Aumentar qualidade (IA)': 'Enhance quality (AI)', 'Aumentar 2x (rápido, no aparelho)': 'Upscale 2x (fast, on device)', 'Tirar o fundo': 'Remove background', 'Variação': 'Variation', 'Mudar o estilo': 'Change style', 'Melhorar esta imagem': 'Improve this image', 'Editando imagem…': 'Editing image…', 'Imagem editada': 'Edited image', 'Imagem aumentada': 'Upscaled image', 'Não consegui editar a imagem': 'Could not edit the image', 'Não consegui aumentar a imagem.': 'Could not upscale the image.', 'Aumentando...': 'Upscaling...', 'Aumentar {n}x (no aparelho)': 'Upscale {n}x (on device)', 'Descreva o que mudar e envie.': 'Describe what to change and send.', 'Pintura a óleo': 'Oil painting', '3D (estilo animação)': '3D (animation style)', 'Aquarela': 'Watercolor', 'Desenho a lápis': 'Pencil sketch', 'Modelo de imagem': 'Image model', 'Formato': 'Format', 'Quadrada': 'Square', 'Retrato': 'Portrait', 'Paisagem': 'Landscape', 'Z-Image Turbo (rápido)': 'Z-Image Turbo (fast)',
             'Gerando imagem…': 'Generating image…', 'Imagem gerada': 'Generated image', 'Não consegui gerar a imagem': 'Could not generate the image', 'Espere a imagem anterior terminar.': 'Wait for the previous image to finish.',
             'Descreva a imagem. Ex.: /imagem um gato astronauta': 'Describe the image. E.g.: /imagem an astronaut cat',
             'Pesquisar na web': 'Search the web',
@@ -3665,6 +3674,7 @@
                     const act = document.createElement('div'); act.className = 'img-act';
                     const sv = document.createElement('button'); sv.type = 'button'; sv.textContent = '⬇ ' + tr('Salvar'); sv.onclick = () => saveImage(opts.images[0]);
                     act.appendChild(sv);
+                    const ed = document.createElement('button'); ed.type = 'button'; ed.textContent = '✨ ' + tr('Editar'); ed.onclick = ev => { ev.stopPropagation(); openImgTools(opts.images[0], ed); }; act.appendChild(ed);
                     if (opts.imgPrompt) { const rg = document.createElement('button'); rg.type = 'button'; rg.textContent = '↻ ' + tr('Gerar de novo'); rg.onclick = () => { if (currentChatId) generateImage(currentChatId, '/imagem ' + opts.imgPrompt, opts.imgPrompt); }; act.appendChild(rg); }
                     box.appendChild(act);
                 }
@@ -4310,6 +4320,69 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             showInfo('A fila foi cancelada por causa do erro. O texto das mensagens voltou para a caixa de digitação.', 9000);
         }
 
+        // ---- editar imagens: pedido livre, aumentar (IA ou no aparelho), tirar o fundo, estilos, variacao
+        const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('imagem')); i.src = src; });
+        async function editImage(chatId, src, instruction, o = {}) {
+            const chat = chats[chatId]; if (!chat) return;
+            if (imgGen[chatId]) { showInfo(tr('Espere a imagem anterior terminar.')); return; }
+            imgGen[chatId] = true;
+            const um = { role: 'user', content: o.shown || instruction }; if (o.showSrc) um.images = [src];
+            chat.messages.push(um);
+            if (chat.title === 'Novo Chat') chat.title = String(o.shown || instruction).slice(0, 40);
+            saveToStorage(); renderSidebar(); loadChat(chatId);
+            const ph = addMessageToUI('ai', '🎨 ' + tr('Editando imagem…')); stickBottom = true; scrollToEnd();
+            const model = config.imageEditModel || 'black-forest-labs/flux.1-kontext-pro';
+            let res = null, err = '';
+            try {
+                const r = await fetch(API + '/api/image_edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: instruction, image: src, model, size: o.size || '' }) });
+                const d = await r.json().catch(() => ({})); if (d.image) res = d.image; else err = d.error || ('HTTP ' + r.status);
+            } catch (e) { err = String((e && e.message) || e); }
+            delete imgGen[chatId];
+            if (ph && ph.remove) ph.remove();
+            if (res) { chat.messages.push({ role: 'ai', content: '[' + tr('Imagem editada') + ': ' + String(o.shown || instruction).slice(0, 200) + ']', images: [res], imgModel: model, imgEdit: true }); saveToStorage(); }
+            else if (chatId === currentChatId) addMessageToUI('ai', '⚠️ ' + tr('Não consegui editar a imagem') + ': ' + err);
+            if (res && chatId === currentChatId) { loadChat(chatId); stickBottom = true; scrollToEnd(); }
+        }
+        async function upscaleLocal(src, f) {   // aumenta no proprio aparelho (instantaneo e de graca): suaviza e afina de leve. Nao inventa detalhe novo (para isso use "Aumentar qualidade (IA)")
+            const im = await loadImg(src); let w = im.naturalWidth * f, h = im.naturalHeight * f; const k = Math.min(1, 4096 / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k);
+            const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, w, h);
+            const id = x.getImageData(0, 0, w, h), d = id.data, o = new Uint8ClampedArray(d), A = 0.45, w4 = w * 4;
+            for (let y = 1; y < h - 1; y++) for (let xx = 1; xx < w - 1; xx++) { const i = y * w4 + xx * 4; for (let ch = 0; ch < 3; ch++) { const j = i + ch, blur = (o[j - 4] + o[j + 4] + o[j - w4] + o[j + w4]) / 4; d[j] = o[j] + A * (o[j] - blur); } }
+            x.putImageData(id, 0, 0);
+            return c.toDataURL('image/jpeg', 0.92);
+        }
+        async function upscaleToChat(chatId, src, f) {
+            const chat = chats[chatId]; if (!chat) return;
+            showInfo(tr('Aumentando...'), 1500);
+            let res; try { res = await upscaleLocal(src, f); } catch (e) { showInfo(tr('Não consegui aumentar a imagem.')); return; }
+            chat.messages.push({ role: 'user', content: '🔍 ' + tr('Aumentar {n}x (no aparelho)', { n: f }) }, { role: 'ai', content: '[' + tr('Imagem aumentada') + ']', images: [res], imgModel: 'local', imgEdit: true });
+            saveToStorage(); if (chatId === currentChatId) { loadChat(chatId); stickBottom = true; scrollToEnd(); }
+        }
+        const EDIT_STYLES = [['Anime', 'Redraw this image in a polished anime style, keeping the same subject and composition.'], ['Pintura a óleo', 'Repaint this image as a classic oil painting with visible brush strokes, keeping the same subject and composition.'], ['3D (estilo animação)', 'Turn this image into a 3D animated-movie style render, keeping the same subject and composition.'], ['Pixel art', 'Convert this image to detailed pixel art, keeping the same subject and composition.'], ['Aquarela', 'Repaint this image as a soft watercolor illustration, keeping the same subject and composition.'], ['Desenho a lápis', 'Redraw this image as a detailed pencil sketch, keeping the same subject and composition.']];
+        function closeImgMenu() { const m = document.querySelector('.img-menu'); if (m) m.remove(); }
+        document.addEventListener('click', e => { if (!e.target.closest('.img-menu')) closeImgMenu(); });
+        function openImgTools(src, btn) {
+            closeImgMenu();
+            const cid = currentChatId, m = document.createElement('div'); m.className = 'img-menu';
+            const item = (label, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (cls) b.className = cls; b.onclick = ev => { ev.stopPropagation(); fn(b); }; m.appendChild(b); return b; };
+            const go = fn => () => { closeImgMenu(); fn(); };
+            item('✏️ ' + tr('Editar com um pedido…'), go(() => { if (currentTab !== 'image') switchTab('image'); pendingImages = [src]; renderAttachments(); promptInput.focus(); showInfo(tr('Descreva o que mudar e envie.'), 4500); }));
+            item('⬆️ ' + tr('Aumentar qualidade (IA)'), go(async () => {
+                let size = ''; try { const im = await loadImg(src), k = Math.min(2, 2048 / Math.max(im.naturalWidth, im.naturalHeight)); size = Math.round(im.naturalWidth * k) + 'x' + Math.round(im.naturalHeight * k); } catch (e) { /* sem tamanho: o modelo escolhe */ }
+                editImage(cid, src, 'Upscale this image to a higher resolution. Keep the exact same content, composition and colors; restore fine detail, remove noise and compression artifacts, make it sharp and clean.', { shown: '⬆️ ' + tr('Aumentar qualidade (IA)'), size });
+            }));
+            item('🔍 ' + tr('Aumentar 2x (rápido, no aparelho)'), go(() => upscaleToChat(cid, src, 2)));
+            item('✂️ ' + tr('Tirar o fundo'), go(() => editImage(cid, src, 'Remove the background completely and place the main subject on a clean solid white background. Keep the subject unchanged.', { shown: '✂️ ' + tr('Tirar o fundo') })));
+            item('🔁 ' + tr('Variação'), go(() => editImage(cid, src, 'Create a new variation of this image: same subject and style, slightly different composition and details.', { shown: '🔁 ' + tr('Variação') })));
+            let open = false; const st = item('🎨 ' + tr('Mudar o estilo') + ' ▾', () => {
+                if (open) return; open = true; st.textContent = '🎨 ' + tr('Mudar o estilo') + ' ▴';
+                EDIT_STYLES.forEach(([n, pr]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'im-sub'; b.textContent = tr(n); b.onclick = ev => { ev.stopPropagation(); closeImgMenu(); editImage(cid, src, pr, { shown: '🎨 ' + tr(n) }); }; m.appendChild(b); });
+                reposition();
+            });
+            document.body.appendChild(m);
+            const reposition = () => { const r = btn.getBoundingClientRect(), mh = m.offsetHeight, mw = m.offsetWidth; let top = r.bottom + 6; if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6); m.style.top = top + 'px'; m.style.left = Math.max(8, Math.min(r.left, innerWidth - mw - 8)) + 'px'; };
+            reposition();
+        }
         function saveImage(src) {
             const name = 'lume-imagem-' + Date.now() + (/^data:image\/png/.test(src) ? '.png' : '.jpg');
             if (window.__LUME_ANDROID && window.LumeAndroid && window.LumeAndroid.shareData) { window.LumeAndroid.shareData(name, src); return; }   // Android: folha de compartilhar
@@ -4350,7 +4423,10 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                 chat.messages = []; delete queues[chatId]; saveToStorage(); loadChat(chatId); clearPrompt(); return;
             }
             if (/^\/(?:imagem|image|img)(?:\s|$)/i.test(text)) { generateImage(chatId, text); return; }
-            if (currentTab === 'image' && text && !text.startsWith('/')) { generateImage(chatId, '/imagem ' + text, text); return; }   // na aba Imagens, escrever ja gera
+            if (currentTab === 'image' && !text.startsWith('/')) {   // na aba Imagens, escrever ja gera; com uma imagem anexada, edita ela
+                if (pendingImages.length) { const src = pendingImages[0]; pendingImages = []; renderAttachments(); clearPrompt(); editImage(chatId, src, text || 'Improve this image: better quality, sharper details, same content.', { shown: text || tr('Melhorar esta imagem'), showSrc: true }); return; }
+                if (text) { generateImage(chatId, '/imagem ' + text, text); return; }
+            }
             if (text.startsWith('/rename ')) { const n = text.slice(8).trim(); if (n) { chat.title = n; saveToStorage(); renderSidebar(); } clearPrompt(); return; }
             if (isGuest() && Object.keys(gens).some(id => id !== chatId)) { showInfo('Espere a outra conversa terminar: sua conta responde uma de cada vez.'); return; }   // o servidor so deixa 1 por amigo
 
@@ -4706,7 +4782,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             $('code-prompt-input').value = sysPrompt(true);
             $('opt-bgspeed').value = config.bgSpeed == null ? 4 : config.bgSpeed; $('opt-bgspeed-val').textContent = +$('opt-bgspeed').value ? $('opt-bgspeed').value + '/10' : 'parado';
             $('opt-lang').value = curLang(); $('opt-anim').checked = config.animations !== false; $('opt-hidevram').checked = config.hideVramWarn !== false;
-            $('opt-imgmodel').value = config.imageModel || 'tongyi-mai/z-image-turbo'; $('opt-imgsize').value = config.imageSize || 'quadrada'; $('opt-autocompact').checked = autoCompactOn(); $('opt-widgets').checked = widgetsOn(); $('opt-looktw').checked = lookTw(); $('opt-pickfull').checked = pickerFull(); $('perf-fps').checked = config.perfFps !== false; $('opt-font').value = [...$('opt-font').options].some(o => o.value === (config.uiFont || '')) ? (config.uiFont || '') : '__custom'; $('opt-font-custom').value = $('opt-font').value === '__custom' ? config.uiFont : ''; $('opt-codefont').value = config.codeFont || ''; fontUi(true); $('opt-ctx').value = String(config.numCtx); $('opt-maxctx').checked = !!config.maxCtx; $('opt-ctx').disabled = !!config.maxCtx; $('opt-ctxdiv').checked = !!config.ctxDivide; $('opt-maxctx-cloud').checked = !!config.maxCtxCloudOnly; $('opt-ctxdiv-ai').checked = config.ctxDivideAi !== false; $('opt-ctxdiv-num').value = config.ctxDivisor || 4; ctxDivUi(true); $('opt-ctxbar').checked = config.showCtxBar; $('opt-web').checked = config.webSearch; if (window.lumeVoiceLoad) lumeVoiceLoad(); applyWinBtn(); $('opt-legacy').checked = !!config.uiLegacy; $('opt-themelayout').checked = config.themeLayout !== false; $('opt-star').checked = config.starToDot; $('opt-autostop').checked = config.autoStopPrev;
+            $('opt-imgmodel').value = config.imageModel || 'tongyi-mai/z-image-turbo'; $('opt-imgeditmodel').value = config.imageEditModel || 'black-forest-labs/flux.1-kontext-pro'; $('opt-imgsize').value = config.imageSize || 'quadrada'; $('opt-autocompact').checked = autoCompactOn(); $('opt-widgets').checked = widgetsOn(); $('opt-looktw').checked = lookTw(); $('opt-pickfull').checked = pickerFull(); $('perf-fps').checked = config.perfFps !== false; $('opt-font').value = [...$('opt-font').options].some(o => o.value === (config.uiFont || '')) ? (config.uiFont || '') : '__custom'; $('opt-font-custom').value = $('opt-font').value === '__custom' ? config.uiFont : ''; $('opt-codefont').value = config.codeFont || ''; fontUi(true); $('opt-ctx').value = String(config.numCtx); $('opt-maxctx').checked = !!config.maxCtx; $('opt-ctx').disabled = !!config.maxCtx; $('opt-ctxdiv').checked = !!config.ctxDivide; $('opt-maxctx-cloud').checked = !!config.maxCtxCloudOnly; $('opt-ctxdiv-ai').checked = config.ctxDivideAi !== false; $('opt-ctxdiv-num').value = config.ctxDivisor || 4; ctxDivUi(true); $('opt-ctxbar').checked = config.showCtxBar; $('opt-web').checked = config.webSearch; if (window.lumeVoiceLoad) lumeVoiceLoad(); applyWinBtn(); $('opt-legacy').checked = !!config.uiLegacy; $('opt-themelayout').checked = config.themeLayout !== false; $('opt-star').checked = config.starToDot; $('opt-autostop').checked = config.autoStopPrev;
             $('perf-enabled').checked = config.perfEnabled; $('opt-autoupd').checked = config.autoUpdate !== false;
             $('perf-style').value = config.perfStyle;
             if (auth.local) checkUpdates(false);
@@ -5127,7 +5203,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         async function saveSettings() {
             config.systemPrompt = $('system-prompt-input').value;
             config.codePrompt = $('code-prompt-input').value || CODE_PROMPT_DEFAULT;
-            config.imageModel = $('opt-imgmodel').value; config.imageSize = $('opt-imgsize').value; config.numCtx = +$('opt-ctx').value; config.maxCtx = $('opt-maxctx').checked; config.ctxDivide = $('opt-ctxdiv').checked; config.maxCtxCloudOnly = $('opt-maxctx-cloud').checked; config.ctxDivideAi = $('opt-ctxdiv-ai').checked; config.ctxDivisor = Math.min(1000, Math.max(1, parseFloat($('opt-ctxdiv-num').value) || 4)); config.showCtxBar = $('opt-ctxbar').checked; config.webSearch = $('opt-web').checked; if (window.lumeVoiceSave) lumeVoiceSave(); config.starToDot = $('opt-star').checked; config.autoStopPrev = $('opt-autostop').checked;
+            config.imageModel = $('opt-imgmodel').value; config.imageEditModel = $('opt-imgeditmodel').value; config.imageSize = $('opt-imgsize').value; config.numCtx = +$('opt-ctx').value; config.maxCtx = $('opt-maxctx').checked; config.ctxDivide = $('opt-ctxdiv').checked; config.maxCtxCloudOnly = $('opt-maxctx-cloud').checked; config.ctxDivideAi = $('opt-ctxdiv-ai').checked; config.ctxDivisor = Math.min(1000, Math.max(1, parseFloat($('opt-ctxdiv-num').value) || 4)); config.showCtxBar = $('opt-ctxbar').checked; config.webSearch = $('opt-web').checked; if (window.lumeVoiceSave) lumeVoiceSave(); config.starToDot = $('opt-star').checked; config.autoStopPrev = $('opt-autostop').checked;
             saveState();
             if (auth.local) {
                 const body = { workdir: $('workdir-input').value.trim(), max_agent_steps: Math.max(1, Math.min(200, parseInt($('opt-maxsteps').value) || 25)), auto_allow: $('opt-autoallow').checked, computer_control: $('opt-computer').checked, search_provider: $('opt-provider').value, exa_type: $('opt-exatype').value };

@@ -13,9 +13,9 @@ globalThis.fetch = async (url, o) => String(url) === 'http://fb.example/api/feed
 const fetch0 = globalThis.fetch;   // Nexus (so marcas do Lume) e FreeTheAI (modelo que nao existe some da lista)
 globalThis.fetch = async (url, o) => String(url) === 'https://nextrouter.me/v1/models' ? new Response(JSON.stringify({ data: [{ id: 'gpt-6-luna' }, { id: 'base' }, { id: 'glm-5.3' }, { id: 'claude-opus-4.6' }, { id: 'ltx-distilled' }] }), { status: 200 })
   : String(url) === 'https://api.freetheai.org/v1/models' ? new Response(JSON.stringify({ data: [{ id: 'fta/dog/gemini-4-argon' }, { id: 'fta/lion/claude-5-sonnet' }] }), { status: 200 }) : fetch0(url, o);
-let imgUrl = '', imgAuth = '';   // a rede de mentira tambem responde o /image/ do Pollinations (o backend guarda este fetch na hora que carrega)
+let imgUrl = '', imgAuth = '', editBody = null;   // a rede de mentira tambem responde o /image/ do Pollinations (o backend guarda este fetch na hora que carrega)
 const fetch1 = globalThis.fetch;
-globalThis.fetch = async (url, o) => String(url).startsWith('https://gen.pollinations.ai/image/') ? (imgUrl = String(url), imgAuth = (o.headers || {}).Authorization, new Response(new Uint8Array([255, 216, 255, 217]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } })) : fetch1(url, o);
+globalThis.fetch = async (url, o) => String(url) === 'https://gen.pollinations.ai/v1/images/edits' ? (editBody = JSON.parse(o.body), new Response(JSON.stringify({ data: [{ b64_json: '/9j/4AAQSkZJRg==' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : String(url).startsWith('https://gen.pollinations.ai/image/') ? (imgUrl = String(url), imgAuth = (o.headers || {}).Authorization, new Response(new Uint8Array([255, 216, 255, 217]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } })) : fetch1(url, o);
 eval(fs.readFileSync(R + 'ios/backend-data.js', 'utf8').replace('window.LUME_DATA', 'globalThis.LUME_DATA'));
 eval(fs.readFileSync(R + 'ios/lume-backend.js', 'utf8'));
 (async () => {
@@ -53,5 +53,13 @@ eval(fs.readFileSync(R + 'ios/lume-backend.js', 'utf8'));
   assert.ok(imgUrl.includes('/image/um%20gato%20astronauta?') && imgUrl.includes('model=black-forest-labs%2Fflux.1.1-pro') && imgUrl.includes('width=1216') && imgUrl.includes('height=832'), 'url da imagem errada: ' + imgUrl);
   assert.strictEqual(imgAuth, 'Bearer sk_test');
   const bad = await (await post('image', { prompt: 'x', model: 'nao/existe' })).json(); assert.ok(bad.image); assert.ok(imgUrl.includes('model=tongyi-mai%2Fz-image-turbo'), 'modelo invalido deve cair no padrao');
+  // /api/image_edit: valida a imagem, manda o JSON do OpenAI para /v1/images/edits e devolve o resultado como data URL
+  const src = 'data:image/jpeg;base64,/9j/4AAQ';
+  assert.strictEqual((await post('image_edit', { prompt: '', image: src })).status, 502);
+  assert.strictEqual((await post('image_edit', { prompt: 'x', image: 'http://x/y.png' })).status, 502, 'so aceita data URL de imagem');
+  const ed = await (await post('image_edit', { prompt: 'tire o fundo', image: src, model: 'nao/existe', size: '1536x1024' })).json();
+  assert.ok(ed.image.startsWith('data:image/jpeg;base64,'), 'devia identificar o jpeg: ' + ed.image.slice(0, 30));
+  assert.strictEqual(editBody.model, 'black-forest-labs/flux.1-kontext-pro', 'modelo invalido cai no padrao'); assert.strictEqual(editBody.size, '1536x1024'); assert.strictEqual(editBody.image[0].image_url, src); assert.strictEqual(editBody.response_format, 'b64_json');
+  await post('image_edit', { prompt: 'x', image: src, size: '99999x1' }); assert.strictEqual(editBody.size, undefined, 'tamanho fora do limite e ignorado');
   console.log('ios backend: ok'); process.exit(0);
 })().catch(e => { console.error('FALHOU:', e.message); process.exit(1); });
