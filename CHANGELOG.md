@@ -7,6 +7,7 @@ Como numerar:
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
 ## v4.0.01 (em desenvolvimento)
+- **PC:** ao fechar o app pelo `run.bat`, o terminal agora fecha junto (o processo é encerrado de vez depois de desligar as IAs, em vez de ficar preso por algum thread da bandeja ou dos atalhos).
 - **Lume Web (100% no navegador):** o mesmo app como site estático e PWA (instalável), sem servidor: `python ios/build_www.py --web` e workflow `Site (GitHub Pages)`. Em tela larga usa o layout do PC; no celular, o do app. Conversas e chaves ficam no navegador. Sem Code, rodar código, túnel nem Ollama local. Detalhes em `SITE.md`. A tela inicial do app agora mostra a versão 4.0 (dizia 3.0).
 - **Celular:** sumiu o retângulo azul que aparecia a cada toque (Android e iPhone).
 - **Editar imagens:** embaixo de cada imagem gerada há **✨ Editar**, com: editar com um pedido (abre a janela de escolha do modelo), aumentar qualidade (IA), aumentar 2x no aparelho (instantâneo e grátis, suaviza e afina; não inventa detalhe), tirar o fundo, variação e mudar o estilo (anime, óleo, 3D, pixel art, aquarela, lápis). O último modelo de edição escolhido fica lembrado. `/api/image_edit` no PC e no celular.

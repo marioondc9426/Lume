@@ -5704,3 +5704,6 @@ if __name__ == '__main__':
     log("SAIDA", "Janela fechada. Desligando as IAs...", COLOR_YELLOW)
     shutdown_all()
     log("SAIDA", "Tudo desligado.", COLOR_GREEN)
+    try: sys.stdout.flush()
+    except Exception: pass
+    os._exit(0)   # algum thread que nao e daemon (bandeja, atalhos) podia manter o processo e o terminal vivos depois de fechar
