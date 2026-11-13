@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  A chat for AI models that runs on your own PC (and, in beta, on your iPhone).<br>
+  A chat for AI models that runs on your own PC (and, in beta, on Android, iPhone and the web).<br>
   Local models first, cloud models when you want them. No account with Lume, no subscription.
 </p>
 
@@ -45,6 +45,10 @@ The code is fully open source: read it, change it, break it.
 **Costs**
 - Pollinations pricing is shown per 1,000 tokens; while you type, a small estimate shows the tokens of your message and its likely cost in pollen. The stats page tracks real spending per model and per day.
 - A **Pollinations menu** (Settings) lists the whole catalog with live health and filters the site does not have: hide 0% models, hide paid ones (keep free and quest only).
+
+**Images**
+- Built-in image tool (like a built-in MCP): when the AI wants to make or edit a picture, Lume asks you which model to use, showing each model's price, description and live health. All Pollinations image models are listed (80+).
+- Under every generated image: **Edit** (with a prompt, AI upscale, 2x on-device upscale, remove background, variation, styles). Needs a Pollinations key; can be turned off in Settings.
 
 **Fun**
 - Play chess against any model (right-click and drag to draw arrows, like on Lichess).
@@ -101,7 +105,11 @@ You also need [Ollama](https://ollama.com/download) for local models. Lume start
 
 Your data (chats, memory, settings) lives in `%LOCALAPPDATA%\Lume` when you use the `.exe`, and in the project folder when you run from source.
 
-## iPhone app (beta)
+## Android app and web version
+
+The same interface and the same in-page JavaScript backend also run as an **Android app** (Capacitor, built with `mobile/`, see [mobile/README.md](mobile/README.md) and the `android.yml` workflow) and as a **static website / PWA** (`python ios/build_www.py --web`, see [SITE.md](SITE.md)): no server, chats and keys stay in your browser. On the phone, Settings is a category list plus a detail screen.
+
+### iPhone app (beta)
 
 The same interface inside an app, with a JavaScript port of the server: it runs **without a PC**, uses the cloud models, and can optionally talk to the Ollama on your PC. It updates itself when you open it (and warns you if it can't).
 
@@ -125,7 +133,7 @@ Run `setup-hooks.bat` once if you want the `.exe` to rebuild automatically after
 
 ## Status
 
-The PC app is Windows only for now. Linux and macOS builds do not exist yet, and I will probably not make them unless people ask. The iPhone app is a beta: it is the least tested part.
+The PC app is Windows only for now. Linux and macOS builds do not exist yet, and I will probably not make them unless people ask. The iPhone app is a beta: it is the least tested part. The Android app and the web version are new and were tested on an emulator and in headless browsers only.
 
 The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
