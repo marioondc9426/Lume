@@ -15,12 +15,22 @@ def run(cmd, cwd=None, env=None, check=True):
     return r
 
 
+def tailscale_url(port=8787):
+    """Endereco do servidor de feedback deste PC pela rede Tailscale (http://100.x.y.z:8799). O trafego ja vai cifrado pelo Tailscale."""
+    exe = shutil.which("tailscale") or next((p for p in (r"C:\Program Files\Tailscale\tailscale.exe",) if os.path.isfile(p)), None)
+    if not exe: sys.exit("nao achei o tailscale instalado")
+    r = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True); ip = (r.stdout or "").strip().splitlines()[:1]
+    if r.returncode or not ip: sys.exit("o Tailscale nao esta conectado neste PC (abra o Tailscale e entre na sua conta): " + (r.stderr or r.stdout).strip()[:120])
+    return f"http://{ip[0]}:{port}"
+
+
 def load_preset(path):
     if not os.path.isfile(path): sys.exit(f"nao achei {path}. Rode: python builder/build_app.py --init")
     p = json.load(open(path, encoding="utf-8"))
     if not isinstance(p, dict): sys.exit("o preset precisa ser um objeto JSON")
     p.pop("_comentario", None)
     p["keys"] = {k: v.strip() for k, v in (p.get("keys") or {}).items() if isinstance(v, str) and v.strip()}
+    if p["keys"].get("feedback_url", "").lower() == "tailscale": p["keys"]["feedback_url"] = tailscale_url(); print("servidor de erros:", p["keys"]["feedback_url"])
     return p
 
 

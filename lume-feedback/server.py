@@ -220,18 +220,21 @@ input,select,button,a.b{font:inherit;color:inherit;background:var(--card);border
 #log{margin:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;font:12.5px/1.45 Consolas,monospace;height:calc(100vh - 110px);overflow:auto;white-space:pre-wrap;word-break:break-word}
 .t{color:var(--mu)}.g{color:var(--ac)}.mu{color:var(--mu)}
 </style></head><body>
-<header><h1>Lume Logs <span class="mu" id="info"></span></h1><select id="inst"><option value="">Todos os aparelhos</option></select><input id="q" placeholder="Filtrar..." style="width:180px"><label class="mu"><input type="checkbox" id="live" checked> ao vivo</label><a class="b" href="/dashboard">Feedback</a></header>
-<div id="log">Carregando...</div>
+<div id="lg" hidden style="max-width:320px;margin:14vh auto;display:flex;flex-direction:column;gap:10px;padding:0 16px"><h1 style="margin:0;font-size:1.1rem">Lume Logs</h1><input id="pw" type="password" placeholder="Senha" autocomplete="current-password"><button id="go">Entrar</button><div class="mu" id="lgerr"></div></div>
+<header id="hd"><h1>Lume Logs <span class="mu" id="info"></span></h1><select id="inst"><option value="">Todos os aparelhos</option></select><input id="q" placeholder="Filtrar..." style="width:180px"><label class="mu"><input type="checkbox" id="live" checked> ao vivo</label><a class="b" href="/dashboard">Feedback</a></header>
+<div id="log" hidden>Carregando...</div>
 <script>
 const $=id=>document.getElementById(id);let last=0,rows=[];
 function esc(s){return String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
 function draw(){const L=$("log"),near=L.scrollHeight-L.scrollTop-L.clientHeight<60;
 L.innerHTML=rows.map(r=>'<span class="t">'+new Date(r.ts*1000).toLocaleTimeString()+'</span> <span class="g">['+esc(r.tag)+']</span> '+esc(r.msg)).join("\n")||"Nenhum log ainda. Ligue 'Enviar logs de diagnostico' nas Configuracoes do app.";if(near)L.scrollTop=L.scrollHeight}
 async function load(full){const u="/api/admin/logs?install="+encodeURIComponent($("inst").value)+"&q="+encodeURIComponent($("q").value)+(full?"":"&after="+last);
-const r=await fetch(u);if(r.status==401){location="/dashboard";return}const j=await r.json();
+const r=await fetch(u);if(r.status==401){$("lg").hidden=false;$("hd").hidden=true;$("log").hidden=true;return}$("lg").hidden=true;$("hd").hidden=false;$("log").hidden=false;const j=await r.json();
 if(full)rows=j.lines;else rows=rows.concat(j.lines).slice(-1500);if(j.lines.length)last=j.lines[j.lines.length-1].id;else if(full)last=0;
 const sel=$("inst"),cur=sel.value;sel.innerHTML='<option value="">Todos os aparelhos</option>'+j.installs.map(i=>'<option value="'+esc(i.install)+'">'+esc(i.install)+' · '+esc(i.version)+' · '+esc((i.os||"").slice(0,24))+'</option>').join("");sel.value=cur;
 $("info").textContent=j.installs.length+" aparelho(s)";draw()}
+$("hd").hidden=true;async function login(){const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:$("pw").value})});if(r.ok){$("pw").value="";load(true)}else $("lgerr").textContent=(await r.json().catch(()=>({}))).error||"erro"}
+$("go").onclick=login;$("pw").onkeydown=e=>{if(e.key==="Enter")login()};
 $("inst").onchange=$("q").onchange=()=>load(true);load(true);setInterval(()=>{if($("live").checked)load(false)},3000);
 </script></body></html>"""
 

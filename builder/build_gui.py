@@ -4,7 +4,7 @@ import json, os, re, subprocess, sys, threading, webview
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 PRESET = os.path.join(HERE, "preset.json"); BUILDS = os.path.join(ROOT, "builds")
 CORE = [("pollinations_api_key", "Pollinations"), ("pollinations_api_key_backup", "Pollinations (reserva)"), ("openrouter_api_key", "OpenRouter"), ("groq_api_key", "Groq"),
-        ("exa_api_key", "Exa (busca)"), ("vercel_api_key", "Vercel"), ("llm7_api_key", "LLM7"), ("ollama_url", "Ollama no PC (http://IP:11434)"), ("feedback_url", "Servidor de erros (http://...)"), ("feedback_key", "Chave do servidor de erros")]
+        ("exa_api_key", "Exa (busca)"), ("vercel_api_key", "Vercel"), ("llm7_api_key", "LLM7"), ("ollama_url", "Ollama no PC (http://IP:11434)"), ("feedback_url", "Servidor de erros (http://... ou tailscale)"), ("feedback_key", "Chave do servidor de erros")]
 
 
 def provider_fields():
