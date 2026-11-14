@@ -34,6 +34,7 @@ CATS = ("bug", "sugestao", "outro")
 STATUS = ("novo", "lido", "resolvido")
 _lock = threading.Lock()
 RATE = int(os.environ.get("FEEDBACK_RATE") or 10)   # envios por hora por IP (0 = sem limite; --rate 0)
+_loghits = {}       # ip -> horarios dos ultimos lotes de logs
 _hits = {}          # ip -> horarios dos ultimos envios (limite por hora)
 _login_fail = {}    # ip -> (falhas, ate quando bloqueado)
 _sessions = {}      # token -> expira em
@@ -46,6 +47,8 @@ def db():
     c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
     try:
         c.execute("""CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, category TEXT, message TEXT, contact TEXT, app TEXT, version TEXT, os TEXT, ip TEXT, log TEXT, shot BLOB, shot_type TEXT, status TEXT DEFAULT 'novo')""")
+        c.execute("CREATE TABLE IF NOT EXISTS applogs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, install TEXT, version TEXT, os TEXT, tag TEXT, msg TEXT, ip TEXT)")
+        c.execute("CREATE INDEX IF NOT EXISTS applogs_install ON applogs (install, id)")
         yield c; c.commit()
     finally: c.close()
 
@@ -111,6 +114,7 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path); p = u.path; q = urllib.parse.parse_qs(u.query)
         if p == "/": return self.send(302, b"", "text/plain", {"Location": "/dashboard"})
         if p == "/health": return self.send(200, {"ok": True})
+        if p == "/logs": return self.send(200, LOGS_PAGE, "text/html; charset=utf-8", {"Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"})
         if p == "/dashboard": return self.send(200, DASH, "text/html; charset=utf-8", {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"})
         if not p.startswith("/api/admin/"): return self.send(404, {"error": "nao encontrado"})
         if not self.authed(): return self.send(401, {"error": "login"})
@@ -124,6 +128,18 @@ class H(BaseHTTPRequestHandler):
                 rows = c.execute("SELECT id, ts, category, message, contact, app, version, os, status, (shot IS NOT NULL) AS has_shot FROM feedback" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT 500", args).fetchall()
                 cnt = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) AS n FROM feedback GROUP BY status")}
                 return self.send(200, {"items": [dict(r) for r in rows], "counts": cnt})
+            if p == "/api/admin/logs":   # logs de diagnostico enviados pelos apps (opt-in)
+                where, args = [], []
+                inst = q.get("install", [""])[0].strip()
+                if inst: where.append("install=?"); args.append(inst)
+                s_ = q.get("q", [""])[0].strip()
+                if s_: where.append("(msg LIKE ? OR tag LIKE ?)"); args += ["%" + s_ + "%"] * 2
+                try: after = int(q.get("after", ["0"])[0])
+                except ValueError: after = 0
+                if after: where.append("id>?"); args.append(after)
+                rows = c.execute("SELECT id, ts, install, version, os, tag, msg FROM applogs" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT 400", args).fetchall()
+                insts = [dict(r) for r in c.execute("SELECT install, MAX(ts) AS last, MAX(version) AS version, MAX(os) AS os, COUNT(*) AS n FROM applogs GROUP BY install ORDER BY last DESC LIMIT 50")]
+                return self.send(200, {"lines": [dict(r) for r in rows][::-1], "installs": insts})
             m = re.fullmatch(r"/api/admin/item/(\d+)", p)
             if m:
                 r = c.execute("SELECT id, ts, category, message, contact, app, version, os, ip, log, status, (shot IS NOT NULL) AS has_shot FROM feedback WHERE id=?", (int(m.group(1)),)).fetchone()
@@ -157,6 +173,20 @@ class H(BaseHTTPRequestHandler):
             _hits[self.ip()] = hits + [now]
             with _lock, db() as c: cur = c.execute("INSERT INTO feedback (ts, category, message, contact, app, version, os, ip, log, shot, shot_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)", (now, f["category"], f["message"], f["contact"], f["app"], f["version"], f["os"], self.ip(), f["log"], f["shot"], f["shot_type"]))
             return self.send(201, {"ok": True, "id": cur.lastrowid}, headers={"Access-Control-Allow-Origin": "*"})
+        if p == "/api/logs":   # logs de diagnostico do app (so aparecem se a pessoa ligou em Configuracoes): limite por hora e por IP
+            key = os.environ.get("FEEDBACK_KEY")
+            if key and not hmac.compare_digest(str(self.headers.get("X-Feedback-Key") or ""), key): return self.send(401, {"error": "chave de envio invalida"})
+            now = time.time(); hits = [t for t in _loghits.get(self.ip(), []) if now - t < 3600]
+            if len(hits) >= 600: return self.send(429, {"error": "muitos envios"})
+            _loghits[self.ip()] = hits + [now]
+            lines = d.get("lines") if isinstance(d, dict) else None
+            if not isinstance(lines, list): return self.send(400, {"error": "formato invalido"})
+            inst, ver, osn = (str(d.get(k) or "")[:40] for k in ("install", "version", "os"))
+            rows = [(float(l.get("ts") or now), inst, ver, osn, str(l.get("tag") or "")[:20], str(l.get("msg") or "")[:300], self.ip()) for l in lines[:100] if isinstance(l, dict)]
+            with _lock, db() as c:
+                c.executemany("INSERT INTO applogs (ts, install, version, os, tag, msg, ip) VALUES (?,?,?,?,?,?,?)", rows)
+                c.execute("DELETE FROM applogs WHERE id <= (SELECT MAX(id) FROM applogs) - 50000")
+            return self.send(201, {"ok": True, "n": len(rows)}, headers={"Access-Control-Allow-Origin": "*"})
         if p == "/api/login":
             fails, until = _login_fail.get(self.ip(), (0, 0))
             if until > time.time(): return self.send(429, {"error": "muitas tentativas; espere um pouco"})
@@ -179,6 +209,31 @@ class H(BaseHTTPRequestHandler):
         with _lock, db() as c: c.execute("DELETE FROM feedback WHERE id=?", (int(m.group(1)),))
         return self.send(200, {"ok": True})
 
+
+LOGS_PAGE = r"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lume Logs</title>
+<style>
+:root{--bg:#16161a;--card:#202026;--line:#2e2e36;--tx:#ececf0;--mu:#9a9aa6;--ac:#4d6bfe}
+@media (prefers-color-scheme: light){:root{--bg:#f4f4f6;--card:#fff;--line:#e2e2e8;--tx:#1b1b20;--mu:#6b6b76}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,Segoe UI,sans-serif}
+header{display:flex;gap:10px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}header h1{font-size:1.05rem;margin:0;flex:1}
+input,select,button,a.b{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 11px;text-decoration:none;cursor:pointer}
+#log{margin:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;font:12.5px/1.45 Consolas,monospace;height:calc(100vh - 110px);overflow:auto;white-space:pre-wrap;word-break:break-word}
+.t{color:var(--mu)}.g{color:var(--ac)}.mu{color:var(--mu)}
+</style></head><body>
+<header><h1>Lume Logs <span class="mu" id="info"></span></h1><select id="inst"><option value="">Todos os aparelhos</option></select><input id="q" placeholder="Filtrar..." style="width:180px"><label class="mu"><input type="checkbox" id="live" checked> ao vivo</label><a class="b" href="/dashboard">Feedback</a></header>
+<div id="log">Carregando...</div>
+<script>
+const $=id=>document.getElementById(id);let last=0,rows=[];
+function esc(s){return String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
+function draw(){const L=$("log"),near=L.scrollHeight-L.scrollTop-L.clientHeight<60;
+L.innerHTML=rows.map(r=>'<span class="t">'+new Date(r.ts*1000).toLocaleTimeString()+'</span> <span class="g">['+esc(r.tag)+']</span> '+esc(r.msg)).join("\n")||"Nenhum log ainda. Ligue 'Enviar logs de diagnostico' nas Configuracoes do app.";if(near)L.scrollTop=L.scrollHeight}
+async function load(full){const u="/api/admin/logs?install="+encodeURIComponent($("inst").value)+"&q="+encodeURIComponent($("q").value)+(full?"":"&after="+last);
+const r=await fetch(u);if(r.status==401){location="/dashboard";return}const j=await r.json();
+if(full)rows=j.lines;else rows=rows.concat(j.lines).slice(-1500);if(j.lines.length)last=j.lines[j.lines.length-1].id;else if(full)last=0;
+const sel=$("inst"),cur=sel.value;sel.innerHTML='<option value="">Todos os aparelhos</option>'+j.installs.map(i=>'<option value="'+esc(i.install)+'">'+esc(i.install)+' · '+esc(i.version)+' · '+esc((i.os||"").slice(0,24))+'</option>').join("");sel.value=cur;
+$("info").textContent=j.installs.length+" aparelho(s)";draw()}
+$("inst").onchange=$("q").onchange=()=>load(true);load(true);setInterval(()=>{if($("live").checked)load(false)},3000);
+</script></body></html>"""
 
 DASH = r"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lume Feedback</title>
 <style>

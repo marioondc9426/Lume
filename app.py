@@ -239,6 +239,8 @@ def term_stream(owner, tag, text, color=COLOR_RESET, model=""):
         except Exception: pass
 
 def log(tag, msg, color=COLOR_RESET):
+    try: _logshare_hook(tag, msg)   # (opcional, desligado de fabrica) copia as linhas de diagnostico para o servidor do dono
+    except Exception: pass
     if _term["tag"] is not None: term_stream_end()
     if UI_LANG == "en":
         try: tag, msg = _log_en(tag, str(msg))
@@ -248,6 +250,47 @@ def log(tag, msg, color=COLOR_RESET):
         if not sys.stdout.isatty(): line = _ANSI.sub("", line)   # arquivo de log sem codigos de cor
         print(line, flush=True)
     except Exception: pass
+
+# ---------------------------------------------------------------- logs de diagnostico para o dono (opt-in: Configuracoes > "Enviar logs de diagnostico")
+# Manda SO as linhas de uma lista fixa de etiquetas do terminal (inicio, servidor, modelos, GPU, tunel, atualizacao...), nunca conversas, pedidos do usuario nem comandos; chaves (padroes de chave e tokens longos),
+# e-mails, IPs e o nome de usuario do Windows sao trocados antes de sair. Vai para feedback_url/api/logs (o mesmo servidor do lume-feedback), em lotes a cada ~10 s.
+_LS = {"on": False, "t": 0.0, "q": [], "busy": False, "thread": None}
+_LS_TAGS = {"INICIO", "SERVIDOR", "OLLAMA", "GPU", "MODELO", "ATUALIZACAO", "UPDATE", "SAUDE", "SAIDA", "TUNEL", "HTTPS", "CLOUDFLARE", "BANDEJA", "IPHONE", "RAPIDO", "PET", "JANELA", "ICONE", "TEMA", "STATS", "HTTP", "SEGURANCA", "ROUTER", "STOP", "HISTORICO", "WEB"}
+_LS_RED = [(re.compile(r"(?i)(bearer\s+)[\w\-.~+/=]+"), r"\1***"), (re.compile(r"(?i)\b(?:sk|pk|gsk|pol|or|hf|ghp|xai)[-_][\w\-]{10,}"), "***"), (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "<email>"),
+           (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"), "<ip>"), (re.compile(r"(?i)([A-Za-z]:[\\/]Users[\\/])[^\\/\s]+"), r"\1<user>"), (re.compile(r"[A-Za-z0-9_\-]{32,}"), "***")]
+def _ls_clean(msg):
+    msg = _ANSI.sub("", str(msg))
+    for rx, rep in _LS_RED: msg = rx.sub(rep, msg)
+    return msg[:300]
+def _logshare_hook(tag, msg):
+    if tag not in _LS_TAGS or _LS["busy"]: return
+    now = time.time()
+    if now - _LS["t"] > 5:   # confere a configuracao no maximo a cada 5 s
+        _LS["busy"] = True
+        try:
+            cfg = load_config(); _LS["on"] = bool(cfg.get("log_share")) and bool(re.match(r"^https?://", str(cfg.get("feedback_url") or "").strip())); _LS["t"] = now
+        finally: _LS["busy"] = False
+    if not _LS["on"]: return
+    _LS["q"].append({"ts": now, "tag": tag, "msg": _ls_clean(msg)}); del _LS["q"][:-500]
+    if not _LS["thread"] or not _LS["thread"].is_alive():
+        _LS["thread"] = threading.Thread(target=_logshare_loop, daemon=True); _LS["thread"].start()
+def _logshare_loop():
+    while True:
+        time.sleep(10)
+        if not _LS["q"]: continue
+        _LS["busy"] = True
+        try:
+            cfg = load_config(); url = str(cfg.get("feedback_url") or "").strip().rstrip("/")
+            if not (cfg.get("log_share") and re.match(r"^https?://", url)): _LS["q"].clear(); continue
+            if not cfg.get("install_id"): cfg["install_id"] = secrets.token_hex(6); save_config(cfg)
+            lines = _LS["q"][:100]; del _LS["q"][:100]
+            body = {"install": cfg["install_id"], "version": VERSION, "os": platform.platform(), "lines": lines}
+            headers = {"Content-Type": "application/json", "User-Agent": "lume-app"}
+            if cfg.get("feedback_key"): headers["X-Feedback-Key"] = str(cfg["feedback_key"])
+            try: urllib.request.urlopen(urllib.request.Request(url + "/api/logs", data=json.dumps(body).encode("utf-8"), headers=headers), timeout=15).close()
+            except Exception: _LS["q"][:0] = lines   # sem rede: tenta de novo no proximo lote (a fila e limitada)
+        except Exception: pass
+        finally: _LS["busy"] = False
 
 # ---------------------------------------------------------------- GPU
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
@@ -469,6 +512,7 @@ def load_config():
     cfg.setdefault("pet_size", 200)              # tamanho do pet em % (100% = 80 px)
     cfg.setdefault("pet_snap", True)             # grudar na borda da tela quando soltar perto dela
     cfg.setdefault("quick_sel_hotkey", True)     # Ctrl+Alt+Espaco: abre a caixinha com o texto selecionado no app da frente (explicar, traduzir, resumir, corrigir)
+    cfg.setdefault("log_share", False)           # enviar logs de diagnostico ao servidor do dono (feedback_url); desligado de fabrica
     cfg.setdefault("log_full", True)              # o terminal mostra cada mensagem crua da IA, o raciocinio e os resultados (desligue em Configuracoes se for muito)
     cfg.setdefault("ui_lang", "pt")
     cfg.setdefault("mcp_auto_allow", False)      # aceitar sozinho as ferramentas MCP (sem perguntar)
@@ -3979,6 +4023,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             if "pet_snap" in data: cfg["pet_snap"] = bool(data["pet_snap"]); save_config(cfg)
             if data.get("pet_reset"): PET["reset"] = True
             if "quick_sel_hotkey" in data: cfg["quick_sel_hotkey"] = bool(data["quick_sel_hotkey"]); save_config(cfg)
+            if "log_share" in data: cfg["log_share"] = bool(data["log_share"]); save_config(cfg); _LS["t"] = 0.0
             if "log_full" in data:
                 cfg["log_full"] = bool(data["log_full"]); save_config(cfg)
             if "auto_reload" in data: cfg["auto_reload"] = bool(data["auto_reload"]); save_config(cfg)
@@ -5100,7 +5145,7 @@ def app_options():
     cfg = load_config()
     _hw = cfg.get("hw_accel", "auto"); _hw = _hw if _hw in HW_MODES else "auto"
     return {"frozen": FROZEN, "start_with_terminal": bool(cfg.get("start_with_terminal")), "terminal_open": terminal_is_open(), "start_with_windows": autostart_get(), "remote_enabled": bool(cfg.get("remote_enabled")),
-            "tray": bool(cfg.get("tray_enabled")), "tray_available": tray_available(), "auto_update_models": bool(cfg.get("auto_update_models")), "log_full": bool(cfg.get("log_full")), "quick_hotkey": bool(cfg.get("quick_hotkey", True)), "pet_desktop": bool(cfg.get("pet_desktop", False)), "pet_size": int(cfg.get("pet_size", 200)), "pet_snap": bool(cfg.get("pet_snap", True)), "pet_available": sys.platform == "win32", "quick_sel_hotkey": bool(cfg.get("quick_sel_hotkey", True)), "browser_ai": bool(cfg.get("browser_ai", True)), "browser_ext": (lumebrowser.info() if lumebrowser else {}), "browser_ext_dir": os.path.join(RES_DIR, "browser-extension"), "quick_style": cfg.get("quick_style", "mica"), "quick_available": sys.platform == "win32",
+            "tray": bool(cfg.get("tray_enabled")), "tray_available": tray_available(), "auto_update_models": bool(cfg.get("auto_update_models")), "log_full": bool(cfg.get("log_full")), "log_share": bool(cfg.get("log_share")), "feedback_set": bool(str(cfg.get("feedback_url") or "").strip()), "quick_hotkey": bool(cfg.get("quick_hotkey", True)), "pet_desktop": bool(cfg.get("pet_desktop", False)), "pet_size": int(cfg.get("pet_size", 200)), "pet_snap": bool(cfg.get("pet_snap", True)), "pet_available": sys.platform == "win32", "quick_sel_hotkey": bool(cfg.get("quick_sel_hotkey", True)), "browser_ai": bool(cfg.get("browser_ai", True)), "browser_ext": (lumebrowser.info() if lumebrowser else {}), "browser_ext_dir": os.path.join(RES_DIR, "browser-extension"), "quick_style": cfg.get("quick_style", "mica"), "quick_available": sys.platform == "win32",
             "hw_accel": _hw, "hw_accel_auto": hw_accel_decide("auto"), "gpu_names": gpu_names(), "auto_reload": bool(cfg.get("auto_reload", True)), "dev": not FROZEN,
             "version": VERSION, "platform": platform.platform(), "python": sys.version.split()[0], "data_dir": BASE_DIR, "has_log": os.path.exists(os.path.join(BASE_DIR, "lume.log")),
             "models_updated_at": cfg.get("models_updated_at", 0), "model_update": dict(model_update_state)}

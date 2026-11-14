@@ -5345,6 +5345,8 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             if (ao.quick_available) tg(c, 'Ctrl+Alt+Espaço usa o texto selecionado', ao.quick_sel_hotkey, (on, e) => post({ quick_sel_hotkey: on }, e, on));
             if (ao.quick_available) { const sel = document.createElement('select'); [['mica', 'Mica'], ['acrylic', 'Acrylic'], ['aero', 'Aero'], ['solid', tr('Sólido')]].forEach(([v, n]) => sel.add(new Option(n, v))); sel.value = ao.quick_style || 'mica'; sel.onchange = () => appOptPost({ quick_style: sel.value }); c.appendChild(el('span', 'hint', tr('Fundo da caixinha do Alt+Espaço'))); c.appendChild(sel); }
             tg(c, 'Mostrar tudo no terminal', ao.log_full, (on, e) => post({ log_full: on }, e, on));
+            tg(c, 'Enviar logs de diagnóstico ao desenvolvedor', ao.log_share, (on, e) => post({ log_share: on }, e, on));
+            c.appendChild(el('span', 'hint', tr('Só linhas do terminal sobre início, servidor, modelos, GPU e atualização, sem chaves, conversas nem comandos. Precisa do endereço do servidor de feedback.')));
             { const row = el('div', 'srv-actions'); btn(row, 'Abrir a pasta de dados', () => appOptPostPath('data')); if (ao.has_log) btn(row, 'Abrir o arquivo de log', () => appOptPostPath('log')); c.appendChild(row); }
             if (ao.data_dir) c.appendChild(el('span', 'hint', tr('Seus dados ficam em: ') + ao.data_dir));
             c = card('Sobre o Lume', 'Versão e sistema, para mandar num relato de erro.');
