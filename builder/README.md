@@ -1,6 +1,7 @@
 # Montador de app (chaves e contas prontas)
 
 ```
+python builder/build_gui.py                              # janela (pywebview) com campos, contas, destinos e log
 python builder/build_app.py --init                       # cria builder/preset.json
 python builder/build_app.py --apk --name MeuLume         # builds/MeuLume.apk (compila aqui: JDK17 + SDK em ~/lume-android)
 python builder/build_app.py --web                        # builds/Lume-site/ (site estatico)
