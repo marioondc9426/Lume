@@ -7,6 +7,7 @@ Como numerar:
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
 ## v4.0.01 (em desenvolvimento)
+- **Pollinations:** novos modelos da comunidade: `Catniti/kimi-k3`, `Catniti/mimo-v2.6-pro` e `vendouple/deepseek-v4.1-flash-1017` (preços e saúde vêm do catálogo da Pollinations).
 - **Logs pelo Tailscale:** no montador, `feedback_url: "tailscale"` vira o endereço do Tailscale deste PC; `lume-feedback/start-tailscale.bat` sobe o servidor. A página `/logs` agora tem login próprio.
 - **Aviso de erro com "Copiar relatório" (celular e web):** quando o app dá um erro de JavaScript aparece uma faixa vermelha "O Lume deu um erro" com o botão **Copiar relatório** (versão, aparelho, hora e os últimos erros, sem chaves), para colar numa mensagem. Funciona mesmo sem o envio automático.
 - **Relatório de erros no app de celular/web (opcional):** com "Enviar erros ao desenvolvedor" ligado (Configurações; o montador pode já deixar ligado com `log_share: true` + `feedback_url`), erros de JavaScript, promessas rejeitadas, falhas de rota e erros de chat vão para o servidor de feedback (`/api/logs`, aparece em `/logs`), só a mensagem e o rastro, com chaves, e-mails e IPs trocados. A fila fica no aparelho e sai na próxima chance. Não pega queda do próprio WebView (processo morto) nem fechamento pelo sistema.
