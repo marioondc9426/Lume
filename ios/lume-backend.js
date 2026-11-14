@@ -886,9 +886,30 @@ async function report(tag, msg) {
         clearTimeout(REP.timer); REP.timer = setTimeout(repFlush, tag === 'CRASH' ? 300 : 8000);
     } catch (e) { /* nunca pode derrubar o app */ }
 }
+// aviso na tela quando o app da erro: "Copiar relatorio" (versao, aparelho, hora, o erro e o rastro) para mandar a quem fez o app, mesmo sem o envio automatico
+const CRASHES = []; let crashShownAt = 0;
+function crashReportText() {
+    return ['Lume ' + VERSION + (window.__LUME_ANDROID ? ' (Android)' : window.__LUME_WEB ? ' (web)' : ' (iPhone)'), new Date().toISOString(), String(navigator.userAgent || ''), ''].concat(CRASHES.slice(-5).map((c, i) => '#' + (i + 1) + ' ' + c)).join('\n');
+}
+async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* tenta o jeito antigo */ }
+    try { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;left:-999px;top:0'; document.body.appendChild(a); a.select(); const ok = document.execCommand('copy'); a.remove(); return ok; } catch (e) { return false; }
+}
+function crashBanner(msg) {
+    CRASHES.push(repClean(msg).slice(0, 1500));
+    if (typeof document === 'undefined' || !document.body || /ResizeObserver|^Script error\.?$/i.test(msg)) return;
+    if (Date.now() - crashShownAt < 20000) return; crashShownAt = Date.now();
+    const old = document.getElementById('crash-banner'); if (old) old.remove();
+    const b = document.createElement('div'); b.id = 'crash-banner';
+    b.style.cssText = 'position:fixed;left:10px;right:10px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:9500;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:14px;font-size:14px;line-height:1.35;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.5);background:#a12d2d';
+    const t = document.createElement('span'); t.style.flex = '1'; t.textContent = 'O Lume deu um erro.'; b.appendChild(t);
+    const mk = (label, fn) => { const x = document.createElement('button'); x.textContent = label; x.style.cssText = 'border:0;border-radius:999px;padding:6px 14px;font-weight:600;background:rgba(255,255,255,.22);color:#fff'; x.addEventListener('click', fn); b.appendChild(x); return x; };
+    const cp = mk('Copiar relatório', async () => { cp.textContent = (await copyText(crashReportText())) ? 'Copiado ✓' : 'Não deu para copiar'; setTimeout(() => b.remove(), 2500); });
+    mk('✕', () => b.remove()); document.body.appendChild(b);
+}
 if (typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('error', e => report('CRASH', (e.message || 'erro') + ' @ ' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno + '\n' + ((e.error && e.error.stack) || '')));
-    window.addEventListener('unhandledrejection', e => report('CRASH', 'promessa rejeitada: ' + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+    window.addEventListener('error', e => { const m = (e.message || 'erro') + ' @ ' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno + '\n' + ((e.error && e.error.stack) || ''); crashBanner(m); report('CRASH', m); });
+    window.addEventListener('unhandledrejection', e => { const m = 'promessa rejeitada: ' + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason); crashBanner(m); report('CRASH', m); });
     window.addEventListener('online', () => repFlush());
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') repFlush(); });
     setTimeout(() => { report('INICIO', 'abriu v' + VERSION + (window.__LUME_ANDROID ? ' android' : window.__LUME_WEB ? ' web' : ' ios') + ' · ' + String(navigator.userAgent || '').slice(0, 100)); repFlush(); }, 1500);
