@@ -60,3 +60,8 @@ mobile/android/app/src/main/assets/capacitor.plugins.json
 
 # versao web (gerada por ios/build_www.py --web)
 web/
+
+# app personalizado (builder): preset tem chaves e builds/ tem apps com chaves dentro
+builder/preset.json
+builder/_preset.clean.json
+builds/

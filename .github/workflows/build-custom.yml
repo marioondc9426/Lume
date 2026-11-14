@@ -1,0 +1,44 @@
+name: App personalizado (chaves e contas dentro, cifrado)
+
+# Usado por builder/build_app.py --ipa. O preset vem do secret LUME_PRESET e o resultado sai CIFRADO (AES-256) com a senha do secret LUME_PASS,
+# porque num repositorio publico qualquer pessoa logada no GitHub baixa os artifacts. Nunca vira Release.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "ios ou android"
+        default: "ios"
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    if: ${{ inputs.platform == 'ios' }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Montar a pagina com o preset
+        env:
+          LUME_PRESET: ${{ secrets.LUME_PRESET }}
+        run: |
+          pip install pillow
+          printf '%s' "$LUME_PRESET" > /tmp/preset.json
+          python ios/build_www.py --preset /tmp/preset.json
+          rm -f /tmp/preset.json
+      - name: Gerar o projeto e compilar sem assinatura
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          cd ios && xcodegen generate && cd ..
+          xcodebuild -project ios/Lume.xcodeproj -scheme Lume -configuration Release -sdk iphoneos \
+            -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1 || { tail -n 40 build.log; exit 1; }
+          mkdir -p out/Payload && cp -R build/device/Build/Products/Release-iphoneos/Lume.app out/Payload/
+          (cd out && zip -qry Lume.ipa Payload)
+      - name: Cifrar o .ipa
+        env:
+          LUME_PASS: ${{ secrets.LUME_PASS }}
+        run: openssl enc -aes-256-cbc -pbkdf2 -salt -in out/Lume.ipa -out app.enc -pass env:LUME_PASS
+      - uses: actions/upload-artifact@v4
+        with: { name: lume-ipa, path: app.enc, retention-days: 1 }

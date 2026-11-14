@@ -1,0 +1,19 @@
+{
+  "_comentario": "Copie para preset.json (que o git ignora) e preencha. Tudo aqui dentro vira parte do app: quem abrir o .apk/.ipa consegue ler as chaves. Use so em app seu.",
+  "id": "v1",
+  "overwrite": false,
+  "keys": {
+    "pollinations_api_key": "",
+    "pollinations_api_key_backup": "",
+    "openrouter_api_key": "",
+    "groq_api_key": "",
+    "exa_api_key": "",
+    "ollama_url": "http://192.168.0.10:11434"
+  },
+  "accounts": [
+    { "name": "Eu", "ollama_key": "" },
+    { "name": "Convidado" }
+  ],
+  "account": "Eu",
+  "forceAccount": false
+}

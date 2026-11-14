@@ -1,5 +1,5 @@
 """Monta ios/www (a pagina do app) e o icone a partir do index.html, icons/ e fonts/ da raiz.
-Uso: python ios/build_www.py [--android | --web] [--out PASTA] [--no-icon]   (depois: cd ios && xcodegen generate)
+Uso: python ios/build_www.py [--android | --web] [--out PASTA] [--no-icon] [--preset arquivo.json]   (depois: cd ios && xcodegen generate)
 Escreve tambem version.json (quando foi montado) e manifest.json (lista de arquivos): o app compara e se atualiza sozinho."""
 import json, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -28,6 +28,11 @@ if WEB:
     html = html.replace("Chat with cloud models right on your iPhone, no PC needed. Optionally connect to the Ollama on your PC.", "Chat with cloud models right in your browser, nothing to install. Your chats and keys stay in this browser only.")
     html = html.replace("<head>", '<head><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1b1b1f"><link rel="apple-touch-icon" href="pwa-192.png"><script>if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });</script>', 1)
 mark = '<script>window.__LUME_ANDROID=1;window.__LUME_NATIVE=2;</script>' if ANDROID else ''
+PRESET = ARGS[ARGS.index("--preset") + 1] if "--preset" in ARGS else ""   # chaves e contas ja dentro do app (veja tools/build_app.py): o resultado tem SEGREDOS, nao publique
+if PRESET:
+    _p = json.load(open(PRESET, encoding="utf-8")); assert isinstance(_p, dict), "o preset precisa ser um objeto JSON"
+    mark += '<script>window.__LUME_PRESET=' + json.dumps(_p, ensure_ascii=False).replace("</", "<\\/") + ';</script>'
+    print("preset aplicado:", len(_p.get("keys") or {}), "chaves,", len(_p.get("accounts") or []), "contas  (este build tem segredos: nao publique)", file=sys.stderr)
 native = '<script src="android-native.js"></script>' if ANDROID else ''
 if WEB: native = '<script>(function () { var h = document.documentElement; h.classList.add("lume-web"); window.__LUME_WEB = 1; function f() { h.classList.toggle("is-ios", innerWidth <= 760); } f(); addEventListener("resize", f); })();</script>'   # site: no celular vale o layout do app (is-ios); em tela larga, o do PC   # botao voltar, salvar arquivo (Capacitor)
 inject = mark + '<script src="libs/providers.js"></script><script src="backend-data.js"></script><script src="lume-backend.js"></script>' + native   # o registro de provedores vem antes do backend

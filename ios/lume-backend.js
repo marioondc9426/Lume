@@ -31,6 +31,18 @@ const LS = {
 // contas: sem senha, so separam as conversas, memorias, temas e estatisticas de quem usa o aparelho (as chaves de API sao do aparelho)
 const ACCT_KEYS = ['history', 'state', 'stats', 'themes', 'ollama_key'];
 let ACCT = String(LS.get('account', '') || '');
+// pre-configuracao (app montado por tools/build_app.py --preset): chaves e contas ja vem dentro do app. Vale UMA vez por "id" (mude o id para reaplicar); nunca apaga conversas
+const PRESET = (typeof window !== 'undefined' && window.__LUME_PRESET && typeof window.__LUME_PRESET === 'object') ? window.__LUME_PRESET : null;
+const PRESET_ID = PRESET ? String(PRESET.id || 'p1') : '';
+const PRESET_NEW = !!PRESET && LS.get('preset_done', '') !== PRESET_ID;
+const acctName = v => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+if (PRESET_NEW) {
+    const names = LS.get('accounts', []);
+    for (const a of PRESET.accounts || []) { const n = acctName(a && a.name); if (n && !names.includes(n)) names.push(n); }
+    LS.set('accounts', names);
+    const want = acctName(PRESET.account);
+    if (want && names.includes(want) && (PRESET.forceAccount || !ACCT)) { ACCT = want; LS.set('account', want); }
+}
 const scoped = k => (ACCT && ACCT_KEYS.includes(k)) ? 'a:' + ACCT + ':' + k : k;
 const kv = (() => {
     // guarda em DOIS lugares (IndexedDB e localStorage) e le de onde houver dado; se o IndexedDB travar ou falhar, o localStorage segura
@@ -66,7 +78,26 @@ const kv = (() => {
 const CFG_DEFAULTS = { groq_api_key: '', openrouter_api_key: '', pollinations_api_key: '', vercel_api_key: '', llm7_api_key: '', tomdacat_api_key: '', exa_api_key: '', cloudflare_api_token: '', cloudflare_account_id: '',
     search_provider: 'auto', exa_type: 'lite', search_results: 8, search_daily_limit: 100, auto_allow: false, workdir: '', ollama_url: '', usage: { groq: 0 } };
 let _cfg = null;
-async function loadConfig() { if (!_cfg) _cfg = Object.assign({}, CFG_DEFAULTS, await kv.get('config', {})); return _cfg; }
+let _presetP = null;
+function presetReady() {
+    if (!PRESET_NEW) return Promise.resolve();
+    return _presetP || (_presetP = (async () => {
+        try {
+            const cfg = Object.assign({}, CFG_DEFAULTS, await kv.rawGet('config', {}));
+            for (const [k, v] of Object.entries(PRESET.keys || {})) if ((SECRET_KEYS.includes(k) || k === 'ollama_url') && typeof v === 'string' && v.trim() && (PRESET.overwrite || !cfg[k])) cfg[k] = v.trim();
+            _cfg = cfg; await kv.rawSet('config', cfg);
+            for (const a of PRESET.accounts || []) {
+                const n = acctName(a && a.name); if (!n) continue; const pre = 'a:' + n + ':';
+                if (a.history && typeof a.history === 'object' && !Object.keys(await kv.rawGet(pre + 'history', {})).length) await kv.rawSet(pre + 'history', a.history);
+                if (a.state && typeof a.state === 'object' && !Object.keys(await kv.rawGet(pre + 'state', {})).length) await kv.rawSet(pre + 'state', a.state);
+                if (typeof a.ollama_key === 'string' && a.ollama_key.trim() && !(await kv.rawGet(pre + 'ollama_key', ''))) await kv.rawSet(pre + 'ollama_key', a.ollama_key.trim());
+            }
+            if (typeof PRESET.ollama_key === 'string' && PRESET.ollama_key.trim() && !(await kv.rawGet('ollama_key', ''))) await kv.rawSet('ollama_key', PRESET.ollama_key.trim());
+            LS.set('preset_done', PRESET_ID);
+        } catch (e) { /* tenta de novo na proxima abertura */ }
+    })());
+}
+async function loadConfig() { if (!_cfg) { await presetReady(); if (!_cfg) _cfg = Object.assign({}, CFG_DEFAULTS, await kv.get('config', {})); } return _cfg; }
 async function saveConfig(c) { _cfg = c; await kv.set('config', c); }
 
 const json = (obj, status) => new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
@@ -865,6 +896,7 @@ async function storageReport() {
     const boots = LS.get('boots', 0), ibo = await kv.rawGet('boots', 0);
     el.textContent = 'Armazenamento: IndexedDB ' + (pr.idb ? '✓' : '✗ (' + kv.state + ')') + ' · localStorage ' + (pr.ls ? '✓' : '✗') + ' · aberturas ' + boots + '/' + ibo + ' · conversas ' + Object.keys(hist).length + ' · chaves ' + keys + (ACCT ? ' · conta ' + ACCT : '');
 }
+presetReady();
 if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', async () => {
     LS.set('boots', (LS.get('boots', 0) || 0) + 1); await kv.rawSet('boots', ((await kv.rawGet('boots', 0)) || 0) + 1);
     const row = document.getElementById('acct-row'); if (!row) return;
