@@ -182,7 +182,7 @@ class H(BaseHTTPRequestHandler):
             lines = d.get("lines") if isinstance(d, dict) else None
             if not isinstance(lines, list): return self.send(400, {"error": "formato invalido"})
             inst, ver, osn = (str(d.get(k) or "")[:40] for k in ("install", "version", "os"))
-            rows = [(float(l.get("ts") or now), inst, ver, osn, str(l.get("tag") or "")[:20], str(l.get("msg") or "")[:300], self.ip()) for l in lines[:100] if isinstance(l, dict)]
+            rows = [(float(l.get("ts") or now), inst, ver, osn, str(l.get("tag") or "")[:20], str(l.get("msg") or "")[:1200], self.ip()) for l in lines[:100] if isinstance(l, dict)]
             with _lock, db() as c:
                 c.executemany("INSERT INTO applogs (ts, install, version, os, tag, msg, ip) VALUES (?,?,?,?,?,?,?)", rows)
                 c.execute("DELETE FROM applogs WHERE id <= (SELECT MAX(id) FROM applogs) - 50000")

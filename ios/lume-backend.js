@@ -85,6 +85,7 @@ function presetReady() {
         try {
             const cfg = Object.assign({}, CFG_DEFAULTS, await kv.rawGet('config', {}));
             for (const [k, v] of Object.entries(PRESET.keys || {})) if ((SECRET_KEYS.includes(k) || k === 'ollama_url') && typeof v === 'string' && v.trim() && (PRESET.overwrite || !cfg[k])) cfg[k] = v.trim();
+            if (typeof PRESET.log_share === 'boolean' && (PRESET.overwrite || cfg.log_share === undefined)) cfg.log_share = PRESET.log_share;
             _cfg = cfg; await kv.rawSet('config', cfg);
             for (const a of PRESET.accounts || []) {
                 const n = acctName(a && a.name); if (!n) continue; const pre = 'a:' + n + ':';
@@ -590,7 +591,7 @@ function handleChat(req) {
                 if (ctl.signal.aborted) send(L('\n\n[Geracao parada]', '\n\n[Generation stopped]'));
                 await recordEvent({ type: 'chat', model, cloud: CLOUD_PREFIX.test(model), tab: 'chat', tokens: tokens || Math.floor(total / 4), seconds: seconds || (now() - started), prompt_tokens: prompt, chars: total, pollen: polCost(model, prompt, tokens || Math.floor(total / 4)) });
             } catch (e) {
-                if (!ctl.signal.aborted) send(L(`\n[Erro: ${e.message || e}]`, `\n[Error: ${e.message || e}]`));
+                if (!ctl.signal.aborted) { report('ERRO', 'chat ' + (typeof model === 'string' ? model : '?') + ': ' + (e.message || e)); send(L(`\n[Erro: ${e.message || e}]`, `\n[Error: ${e.message || e}]`)); }
             } finally { delete stops[rid]; try { c.close(); } catch (e) { /* ja fechou */ } }
         },
         cancel() { ctl.abort(); },
@@ -863,13 +864,43 @@ const ROUTES = {
     'POST /api/open_url': (u, b) => { if (b && /^https?:\/\//.test(b.url || '')) window.open(b.url, '_blank'); return json({ ok: true }); },
 };
 
+// ---------------------------------------------------------------- relatorio de erros (opcional, so se config.log_share e feedback_url): manda quedas e erros para o servidor do lume-feedback (/api/logs)
+// Nada de conversas nem chaves: so a mensagem do erro e o rastro (com chaves, e-mails e IPs trocados). A fila fica no aparelho e sai na proxima chance, mesmo se o app cair antes.
+const REP = { q: LS.get('logq', []), timer: null, busy: false };
+const repClean = s => String(s == null ? '' : s).replace(/(bearer\s+)[\w\-.~+/=]+/gi, '$1***').replace(/\b(?:sk|pk|gsk|pol|or|hf|ghp|xai)[-_][\w\-]{10,}/gi, '***').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>').replace(/[A-Za-z0-9_\-]{32,}/g, '***');
+async function repFlush() {
+    if (REP.busy || !REP.q.length) return; REP.busy = true;
+    try {
+        const cfg = await loadConfig(), url = String(cfg.feedback_url || '').trim().replace(/\/+$/, '');
+        if (!cfg.log_share || !/^https?:\/\//.test(url)) { REP.q = []; LS.set('logq', []); return; }
+        let id = LS.get('install_id', ''); if (!id) { id = Math.random().toString(16).slice(2, 14); LS.set('install_id', id); }
+        const lines = REP.q.slice(0, 100), headers = { 'Content-Type': 'application/json' }; if (cfg.feedback_key) headers['X-Feedback-Key'] = String(cfg.feedback_key);
+        const r = await realFetch(url + '/api/logs', { method: 'POST', headers, body: JSON.stringify({ install: id, version: VERSION + (window.__LUME_ANDROID ? ' android' : window.__LUME_WEB ? ' web' : ' ios'), os: String(navigator.userAgent || '').slice(0, 40), lines }) });
+        if (r.ok) { REP.q = REP.q.slice(lines.length); LS.set('logq', REP.q); if (REP.q.length) setTimeout(repFlush, 500); }
+    } catch (e) { /* sem rede: fica na fila */ } finally { REP.busy = false; }
+}
+async function report(tag, msg) {
+    try {
+        const cfg = await loadConfig(); if (!cfg.log_share || !/^https?:\/\//.test(String(cfg.feedback_url || '').trim())) return;
+        REP.q.push({ ts: now(), tag, msg: repClean(msg).slice(0, 1200) }); REP.q = REP.q.slice(-100); LS.set('logq', REP.q);
+        clearTimeout(REP.timer); REP.timer = setTimeout(repFlush, tag === 'CRASH' ? 300 : 8000);
+    } catch (e) { /* nunca pode derrubar o app */ }
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('error', e => report('CRASH', (e.message || 'erro') + ' @ ' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno + '\n' + ((e.error && e.error.stack) || '')));
+    window.addEventListener('unhandledrejection', e => report('CRASH', 'promessa rejeitada: ' + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+    window.addEventListener('online', () => repFlush());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') repFlush(); });
+    setTimeout(() => { report('INICIO', 'abriu v' + VERSION + (window.__LUME_ANDROID ? ' android' : window.__LUME_WEB ? ' web' : ' ios') + ' · ' + String(navigator.userAgent || '').slice(0, 100)); repFlush(); }, 1500);
+}
+
 window.fetch = async function (input, init) {
     let u; try { u = new URL(typeof input === 'string' ? input : input.url, location.href); } catch (e) { return realFetch(input, init); }
     if (!u.pathname.startsWith('/api/')) return realFetch(input, init);
     const method = String((init && init.method) || (typeof input !== 'string' && input.method) || 'GET').toUpperCase(); let body = null;
     if (method === 'POST') { try { body = JSON.parse((init && init.body) || (typeof input !== 'string' && await input.text()) || '{}'); } catch (e) { body = {}; } }
     const h = ROUTES[method + ' ' + u.pathname];
-    try { return h ? await h(u, body) : NOPE(); } catch (e) { return json({ error: String(e && e.message || e).slice(0, 200) }, 500); }
+    try { return h ? await h(u, body) : NOPE(); } catch (e) { report('ERRO', method + ' ' + u.pathname + ': ' + ((e && e.stack) || e)); return json({ error: String(e && e.message || e).slice(0, 200) }, 500); }
 };
 window.__lumeBackendRoutes = ROUTES;
 
@@ -924,6 +955,13 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     show();
     btn.addEventListener('click', () => window.open('https://ollama.com/settings/keys', '_blank'));
     inp.addEventListener('change', async () => { const v = inp.value.trim(); if (v) await kv.set('ollama_key', v); inp.value = ''; show(); });
+});
+
+// "Enviar erros ao desenvolvedor" (Configuracoes): visivel para quem usa o app poder desligar
+if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', () => {
+    const box = document.getElementById('logshare-box'); if (!box) return; box.style.display = '';
+    const cb = document.getElementById('logshare-input'); loadConfig().then(c => { cb.checked = !!c.log_share; });
+    cb.addEventListener('change', async () => { const c = Object.assign({}, await loadConfig()); c.log_share = cb.checked; await saveConfig(c); if (cb.checked) report('INICIO', 'envio de erros ligado'); });
 });
 
 // campo "Ollama no PC" (Configuracoes): so existe no iPhone e grava direto

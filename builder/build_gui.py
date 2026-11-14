@@ -4,7 +4,7 @@ import json, os, re, subprocess, sys, threading, webview
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 PRESET = os.path.join(HERE, "preset.json"); BUILDS = os.path.join(ROOT, "builds")
 CORE = [("pollinations_api_key", "Pollinations"), ("pollinations_api_key_backup", "Pollinations (reserva)"), ("openrouter_api_key", "OpenRouter"), ("groq_api_key", "Groq"),
-        ("exa_api_key", "Exa (busca)"), ("vercel_api_key", "Vercel"), ("llm7_api_key", "LLM7"), ("ollama_url", "Ollama no PC (http://IP:11434)")]
+        ("exa_api_key", "Exa (busca)"), ("vercel_api_key", "Vercel"), ("llm7_api_key", "LLM7"), ("ollama_url", "Ollama no PC (http://IP:11434)"), ("feedback_url", "Servidor de erros (http://...)"), ("feedback_key", "Chave do servidor de erros")]
 
 
 def provider_fields():
@@ -72,7 +72,8 @@ pre{margin:0;background:#101014;border:1px solid var(--line);border-radius:10px;
 <div id="accs"></div><button onclick="addAcc()">+ conta</button>
 <label>Conta padrão</label><select id="def"></select>
 <label>Id do preset <span style="color:var(--mut)">(mude para reaplicar em quem já instalou)</span></label><input type="text" id="pid">
-<div class="chk" style="margin-top:12px"><label><input type="checkbox" id="ow"> trocar chaves que já existem no aparelho</label><label><input type="checkbox" id="force"> forçar a conta padrão</label></div></div>
+<div class="chk" style="margin-top:12px"><label><input type="checkbox" id="ow"> trocar chaves que já existem no aparelho</label><label><input type="checkbox" id="force"> forçar a conta padrão</label></div>
+<div class="chk" style="margin-top:8px"><label><input type="checkbox" id="ls"> enviar erros do app ao servidor de erros (a pessoa vê e pode desligar nas Configurações)</label></div></div>
 <div class="card full"><h2>Montar</h2><p>As chaves ficam dentro do arquivo e dá para extraí-las: use só em app seu.</p>
 <div class="row"><div><label>Nome do arquivo</label><input type="text" id="name" value="Lume"></div>
 <div class="chk sm" style="padding-top:22px"><label><input type="checkbox" id="t_apk" checked> Android (.apk)</label><label><input type="checkbox" id="t_web"> Site</label><label><input type="checkbox" id="t_ipa"> iPhone (.ipa, via GitHub)</label></div></div>
@@ -86,13 +87,13 @@ function addAcc(n,k){const d=document.createElement('div');d.className='acc';d.i
 function defs(cur){const s=$('def'),old=cur!==undefined?cur:s.value;s.innerHTML='<option value="">(nenhuma)</option>'+[...document.querySelectorAll('.an')].map(i=>i.value.trim()).filter(Boolean).map(n=>`<option>${n}</option>`).join('');s.value=old}
 function collect(){const keys={};document.querySelectorAll('[data-f]').forEach(i=>{if(i.value.trim())keys[i.dataset.f]=i.value.trim()});
 const accounts=[...document.querySelectorAll('.acc')].map(d=>({name:d.querySelector('.an').value.trim(),ollama_key:d.querySelector('.ak').value.trim()})).filter(a=>a.name).map(a=>a.ollama_key?a:{name:a.name});
-return{id:$('pid').value.trim()||'v1',overwrite:$('ow').checked,forceAccount:$('force').checked,keys,accounts,account:$('def').value}}
+return{id:$('pid').value.trim()||'v1',log_share:$('ls').checked,overwrite:$('ow').checked,forceAccount:$('force').checked,keys,accounts,account:$('def').value}}
 async function build(){const t=['apk','web','ipa'].filter(x=>$('t_'+x).checked);if(!t.length)return alert('Escolha ao menos um destino.');$('go').disabled=true;$('log').textContent='';$('res').textContent='';
 if(!await pywebview.api.build(collect(),t,$('name').value))return;let n=0;const iv=setInterval(async()=>{const r=await pywebview.api.poll(n);n=r.n;if(r.lines.length){const l=$('log');l.textContent+=r.lines.join('\n')+'\n';l.scrollTop=l.scrollHeight;
 const ok=r.lines.filter(x=>x.startsWith('pronto:'));if(ok.length)$('res').textContent+=ok.join('\n')+'\n'}if(!r.running){clearInterval(iv);$('go').disabled=false}},700)}
 window.addEventListener('pywebviewready',async()=>{const d=await pywebview.api.init();FIELDS=d.fields;const p=d.preset,k=p.keys||{};
 $('keys').innerHTML=FIELDS.map(([f,l])=>row(f,l,k[f])).join('');(p.accounts||[]).forEach(a=>addAcc(a.name,a.ollama_key));if(!(p.accounts||[]).length)addAcc();
-$('pid').value=p.id||'v1';$('ow').checked=!!p.overwrite;$('force').checked=!!p.forceAccount;defs(p.account||'')});
+$('pid').value=p.id||'v1';$('ow').checked=!!p.overwrite;$('force').checked=!!p.forceAccount;$('ls').checked=!!p.log_share;defs(p.account||'')});
 </script></html>"""
 
 if __name__ == "__main__":
