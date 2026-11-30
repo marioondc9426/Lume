@@ -10,7 +10,7 @@ window.__lumeBackend = true;
 window.__LUME_IOS = true;
 document.documentElement.classList.add('is-ios');
 const D = window.LUME_DATA || { POL_MODELS: [], VERCEL_MODELS: [], TDC_MODELS: [], POL_MAX_PRICE: 4.5, TDC_MAX_CR: 100, MODEL_EXCLUDE: '^$', GROQ_EXCLUDE: '^$' };
-const VERSION = '4.0';
+const VERSION = '4.1';
 const realFetch = window.fetch.bind(window);
 const enc = new TextEncoder();
 const POL_API = 'https://gen.pollinations.ai', OR_URL = 'https://openrouter.ai/api/v1', GROQ_URL = 'https://api.groq.com/openai/v1';
@@ -137,18 +137,36 @@ async function polLatency(key) {
 const rememberEfforts = async (slug, levels) => { polEffortOk[slug] = levels; const c = Object.assign({}, await loadConfig()); c.pol_effort_ok = Object.assign({}, c.pol_effort_ok, { [slug]: levels }); await saveConfig(c); };
 const polPrice = m => { const p = (m && m.pricing) || {}; return [(+p.promptTextTokens || 0) * 1e6, (+p.completionTextTokens || 0) * 1e6]; };
 
+const polCachePrice = m => (+(((m || {}).pricing || {}).promptCachedTokens) || 0) * 1e6;
+// dicas de cache de prompt: chave estavel por conversa e, no Claude e no Nova, cache_control no sistema e na ultima mensagem
+function polCacheHints(payload, slug) {
+    const msgs = payload.messages = payload.messages.slice(), first = msgs.find(m => m.role === 'user') || {};
+    const seed = slug + JSON.stringify((msgs[0] || {}).content || '').slice(0, 2000) + JSON.stringify(first.content || '').slice(0, 500);
+    let h1 = 2166136261, h2 = 5381; for (let i = 0; i < seed.length; i++) { const c = seed.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
+    payload.prompt_cache_key = 'lume-' + (h1 >>> 0).toString(16) + (h2 >>> 0).toString(16);
+    if (!/^(anthropic\/claude|amazon\/nova)/.test(slug) || msgs.reduce((n, m) => n + JSON.stringify(m.content || '').length, 0) < 4000) return;
+    for (const i of new Set([0, msgs.length - 1])) {
+        const c = msgs[i].content; if (!c || !c.length) continue;
+        const blocks = typeof c === 'string' ? [{ type: 'text', text: c }] : c.map(b => Object.assign({}, b));
+        blocks[blocks.length - 1].cache_control = { type: 'ephemeral' };
+        msgs[i] = Object.assign({}, msgs[i], { content: blocks });
+    }
+}
 async function pollinationsModels(cfg) {
     const key = cfg.pollinations_api_key || '', cat = await polCatalog(key), lat = await polLatency(key), out = [];
-    for (const [mid, ex] of D.POL_MODELS) {
+    const showPaid = !!cfg.pol_show_paid, entries = D.POL_MODELS.slice();
+    if (showPaid) { const have = new Set(entries.map(e => e[0])); for (const [mid, m] of Object.entries(cat)) if (!have.has(mid) && m.paid_only && !m.community && (m.category || 'text') === 'text') entries.push([mid, { tabs: 'both' }]); }
+    for (const [mid, ex] of entries) {
         const m = cat[mid] || {}, has = !!cat[mid]; let [pin, pout] = has ? polPrice(m) : [ex.pin || 0, ex.pout || 0];
         if (has && !m.pricing) { pin = ex.pin || 0; pout = ex.pout || 0; }
         const hl = m.health || {}, inm = m.input_modalities || ['text'], free = !!ex.free || (has && pin === 0 && pout === 0);
         const pimg = has ? (+((m.pricing || {}).promptImageTokens) || 0) * 1e6 : 0;
-        if (!free && !ex.keep && Math.max(pin, pout, pimg) > D.POL_MAX_PRICE) continue;
+        if (!showPaid && !free && !ex.keep && Math.max(pin, pout, pimg) > D.POL_MAX_PRICE) continue;
         const caps = m.capabilities || [], rpm = m.per_user_rpm, parts = mid.split('/');
         out.push({ id: mid, name: m.title || parts[parts.length - 1], provider: mid.startsWith('community/') ? parts[1] : 'oficial', ctx: m.context_length || 128000, vision: inm.includes('image'), pin, pout, free, guess: !!ex.guess,
             health: hl.status || (ex.flaky ? 'degraded' : '?'), success: hl.success_rate == null ? null : hl.success_rate, created: m.created || 0, official: !mid.startsWith('community/'), prio: !!ex.prio, speed: ex.speed || 0, tabs: ex.tabs || 'chat',
-            warn: ex.warn || (rpm && rpm <= 5 ? `Limite de ${rpm} pedidos por minuto: se mandar varias mensagens seguidas pode dar erro de limite.` : ''),
+            paid_only: !!m.paid_only, pcache: polCachePrice(m),
+            warn: ex.warn || (m.paid_only ? 'Só funciona com pollen pago (o pollen grátis das missões não vale).' : '') || (rpm && rpm <= 5 ? `Limite de ${rpm} pedidos por minuto: se mandar varias mensagens seguidas pode dar erro de limite.` : ''),
             reasoning: has && (caps.includes('reasoning') || !!m.reasoning), effort: (m.supported_parameters || []).includes('reasoning_effort'),
             tools: has ? (caps.includes('tool_calling') || !!m.tools) : null, rpm: rpm == null ? null : rpm, p50: lat[mid] == null ? null : lat[mid], efforts: polEffortOk[mid] || (cfg.pol_effort_ok || {})[mid] || null });
     }
@@ -426,12 +444,15 @@ async function* streamPollinations(model, messages, think, cfg, maxTokens, effor
     const cat = await polCatalog(key).catch(() => null), m = cat && cat[sl];
     const useEffort = m ? (m.supported_parameters || []).includes('reasoning_effort') : (/(^|\/)gpt-[56]/.test(sl) && !/oss|codex/.test(sl));
     if (useEffort) { const want = EFFORT_ORDER.includes(effort) ? effort : (think ? 'medium' : 'none'), known = polEffortOk[sl] || (cfg.pol_effort_ok || {})[sl]; payload.reasoning_effort = (known ? nearEffort(want, known) : want) || want; }
+    let plain = null; if (cfg.pol_prompt_cache !== false && polCachePrice(m) > 0) { plain = payload.messages; polCacheHints(payload, sl); }
     const t0 = now();
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
         const r = await fetchT(POL_API + '/v1/chat/completions', { method: 'POST', headers: bearer(key), body: JSON.stringify(payload), signal }, 45000, 'O Pollinations');
         if (r.ok) { yield* sseChat(r, t0, {}); return; }
         const { body, msg } = await errMsg(r, 200);
         if (r.status === 429 && attempt < 2) { const wait = Math.min(15, parseFloat(r.headers.get('Retry-After') || 3) || 3); yield ['status', `Limite de pedidos do provedor; esperando ${wait.toFixed(0)} s`]; await sleep(wait * 1000); continue; }
+        if (([500, 502, 503, 504, 520, 521, 522, 523, 524, 530].includes(r.status) || body.includes('DEPLOYMENT_NOT_FOUND')) && attempt < 3) { yield ['status', `O provedor falhou (${r.status}); tentando de novo (${attempt + 1}/3)`]; await sleep(2 ** attempt * 1000); continue; }
+        if (r.status === 400 && payload.prompt_cache_key && attempt < 3 && /cache/i.test(body)) { delete payload.prompt_cache_key; payload.messages = plain; continue; }
         if (r.status === 400 && payload.reasoning_effort && attempt < 2) {
             const mm = /upported values are:?([^."]*)/.exec(body), ok = mm ? (mm[1].match(/'(\w+)'/g) || []).map(x => x.replace(/'/g, '')).filter(x => EFFORT_ORDER.includes(x)) : [];
             if (ok.length) { rememberEfforts(sl, ok); payload.reasoning_effort = nearEffort(payload.reasoning_effort, ok); } else delete payload.reasoning_effort; continue;
@@ -747,12 +768,14 @@ const ROUTES = {
     },
     'GET /api/config_status': async () => {
         const c = await loadConfig();
-        return json({ feedback_url: c.feedback_url || '', groq_key_saved: !!c.groq_api_key, openrouter_key_saved: !!c.openrouter_api_key, cloudflare_saved: false, pollinations_saved: !!c.pollinations_api_key, tomdacat_saved: !!c.tomdacat_api_key, vercel_saved: !!c.vercel_api_key, llm7_saved: !!c.llm7_api_key, x_saved: Object.fromEntries(Object.entries(XPROV).map(([p, v]) => [p, !!c[v[0]]])), aichixia_saved: !!c.aichixia_api_key, aihubmix_saved: !!c.aihubmix_api_key, literouter_saved: !!c.literouter_api_key,
+        return json({ pol_show_paid: !!c.pol_show_paid, pol_prompt_cache: c.pol_prompt_cache !== false, feedback_url: c.feedback_url || '', groq_key_saved: !!c.groq_api_key, openrouter_key_saved: !!c.openrouter_api_key, cloudflare_saved: false, pollinations_saved: !!c.pollinations_api_key, tomdacat_saved: !!c.tomdacat_api_key, vercel_saved: !!c.vercel_api_key, llm7_saved: !!c.llm7_api_key, x_saved: Object.fromEntries(Object.entries(XPROV).map(([p, v]) => [p, !!c[v[0]]])), aichixia_saved: !!c.aichixia_api_key, aihubmix_saved: !!c.aihubmix_api_key, literouter_saved: !!c.literouter_api_key,
             exa_key_saved: !!c.exa_api_key, search_provider: c.search_provider, exa_type: c.exa_type, search_results: c.search_results, search_daily_limit: c.search_daily_limit, exa_today: 0, auto_allow: false, workdir: '', default_workdir: '', ollama_url: c.ollama_url || '' });
     },
     'POST /api/save_config': async (u, b) => {
         const c = Object.assign({}, await loadConfig()); b = b || {};
         for (const k of SECRET_KEYS) if (k in b) c[k] = String(b[k]).trim();
+        if ('pol_show_paid' in b) c.pol_show_paid = !!b.pol_show_paid;
+        if ('pol_prompt_cache' in b) c.pol_prompt_cache = !!b.pol_prompt_cache;
         for (const k of ['search_provider', 'exa_type', 'search_results', 'search_daily_limit', 'ollama_url']) if (k in b) c[k] = k === 'ollama_url' ? String(b[k]).trim() : b[k];
         await saveConfig(c); Object.keys(cache).forEach(k => { if (cache[k].v !== undefined) cache[k].v = null; }); cache.pol.cat = null; return json({ ok: true });
     },
@@ -859,7 +882,7 @@ const ROUTES = {
     'GET /api/cloudflare_usage': () => json({}),
     'GET /api/pollinations_usage': async () => {
         const key = (await loadConfig()).pollinations_api_key; if (!key) return json({ error: 'sem chave' }, 400);
-        try { return json({ balance: (await getJson(POL_API + '/account/balance', bearer(key), 15000)).balance }); } catch (e) { return json({ error: String(e.message || e).slice(0, 160) }, 502); }
+        try { const d = await getJson(POL_API + '/account/balance', bearer(key), 15000), w = d.accountBalance || {}; return json({ balance: d.balance, quest: w.tier, paid: w.paid }); } catch (e) { return json({ error: String(e.message || e).slice(0, 160) }, 502); }
     },
     'POST /api/open_url': (u, b) => { if (b && /^https?:\/\//.test(b.url || '')) window.open(b.url, '_blank'); return json({ ok: true }); },
 };
@@ -913,6 +936,44 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('online', () => repFlush());
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') repFlush(); });
     setTimeout(() => { report('INICIO', 'abriu v' + VERSION + (window.__LUME_ANDROID ? ' android' : window.__LUME_WEB ? ' web' : ' ios') + ' · ' + String(navigator.userAgent || '').slice(0, 100)); repFlush(); }, 1500);
+}
+
+// ---------------------------------------------------------------- Lume Web: atualizador e "instalar como app"
+if (typeof window !== 'undefined' && window.__LUME_WEB && window.addEventListener) {
+    // o site publicado grava version.json com a hora da montagem: se for mais nova que a desta pagina, oferece atualizar
+    let offered = 0;
+    const checkUpdate = async () => {
+        try {
+            const r = await realFetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+            const v = await r.json(); if (!window.__LUME_BUILT || !(v.built > window.__LUME_BUILT) || v.built === offered) return; offered = v.built;
+            updateBanner('Tem uma versão nova do Lume.', 'Atualizar', async () => {
+                try { for (const k of await caches.keys()) if (k.startsWith('lume-web')) await caches.delete(k); const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* recarrega assim mesmo */ }
+                location.reload();
+            }, false);
+        } catch (e) { /* sem rede: tenta depois */ }
+    };
+    setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 15 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+
+    let installEvent = null;
+    const installed = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
+    const paintInstall = () => {
+        const box = document.getElementById('install-box'); if (!box) return;
+        const ios = /iPad|iPhone|iPod/.test(navigator.userAgent), show = !installed() && (installEvent || ios);
+        box.style.display = show ? '' : 'none'; document.getElementById('install-btn').style.display = installEvent ? '' : 'none';
+        if (ios && !installEvent) document.getElementById('install-hint').textContent = 'No Safari: toque em Compartilhar e depois em "Adicionar à Tela de Início".';
+    };
+    const doInstall = async () => { if (!installEvent) return; const ev = installEvent; installEvent = null; ev.prompt(); try { await ev.userChoice; } catch (e) { /* fechou */ } const p = document.getElementById('install-pill'); if (p) p.remove(); paintInstall(); };
+    const pill = () => {
+        if (!installEvent || LS.get('install_no', false) || !document.body || document.getElementById('install-pill')) return;
+        const b = document.createElement('div'); b.id = 'install-pill';
+        b.style.cssText = 'position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:8500;display:flex;gap:6px;padding:6px;border-radius:999px;background:#2b2b33;box-shadow:0 6px 22px rgba(0,0,0,.45)';
+        const mk = (label, fn) => { const x = document.createElement('button'); x.textContent = label; x.style.cssText = 'border:0;border-radius:999px;padding:6px 14px;font-weight:600;font-size:13px;color:#fff;background:rgba(255,255,255,.14);cursor:pointer'; x.addEventListener('click', fn); b.appendChild(x); };
+        mk('Instalar o Lume', doInstall); mk('✕', () => { LS.set('install_no', true); b.remove(); }); document.body.appendChild(b);
+    };
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; paintInstall(); pill(); });
+    window.addEventListener('appinstalled', () => { installEvent = null; const p = document.getElementById('install-pill'); if (p) p.remove(); paintInstall(); });
+    document.addEventListener('DOMContentLoaded', () => { const b = document.getElementById('install-btn'); if (b) b.addEventListener('click', doInstall); paintInstall(); pill(); });
 }
 
 window.fetch = async function (input, init) {

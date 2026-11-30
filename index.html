@@ -1388,6 +1388,11 @@
             <input type="text" id="ollama-url-input" placeholder="http://192.168.0.10:11434" autocomplete="off" spellcheck="false">
             <span class="hint">Opcional: endereço do Ollama do seu PC (OLLAMA_HOST=0.0.0.0).</span>
         </div>
+        <div class="form-group" id="install-box" style="display:none">
+            <label>Instalar o Lume</label>
+            <button type="button" class="btn btn-secondary" id="install-btn">Instalar neste aparelho</button>
+            <span class="hint" id="install-hint">Vira um app com ícone próprio e abre em janela própria.</span>
+        </div>
         <div class="form-group" id="logshare-box" style="display:none">
             <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="logshare-input"> Enviar erros ao desenvolvedor</label>
             <span class="hint">Quando o app der erro ou fechar sozinho, manda o aviso para o servidor de quem fez este app (só a mensagem do erro, sem chaves nem conversas). Precisa do endereço do servidor de feedback.</span>
@@ -1420,6 +1425,10 @@
             <span class="hint">Mostra o grupo "Pagos" e o saldo. A chave precisa da permissão de ver o saldo. Vazio mantém a salva.</span>
         <button type="button" class="btn btn-secondary" onclick="openPolMenu()" style="margin-top:8px">Abrir o menu do Pollinations</button>
             <span class="hint">Modelos do Pollinations com a saúde de agora, sem os pagos nem os a 0%.</span>
+            <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="opt-polpaid" onchange="setPolPaid(this.checked)"> Mostrar modelos pagos do Pollinations</label>
+            <span class="hint">Tira o limite de preço e mostra os modelos que só aceitam pollen pago. Cada mensagem gasta o seu saldo.</span>
+            <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="opt-polcache" checked onchange="setPolCache(this.checked)"> Usar cache de prompt</label>
+            <span class="hint">Nos modelos com o ícone de banco de dados, o texto repetido da conversa pode ser cobrado mais barato. Vários fazem isso sozinhos, mesmo com a caixa desligada.</span>
         </div>
         <div class="form-group host-only">
             <label>Vercel AI Gateway API Key <span class="badge" id="vc-status">não salva</span></label>
@@ -2019,7 +2028,7 @@
             'A IA grava e roda sem perguntar, menos o que é perigoso (formatar, apagar pastas do sistema, registro, desligar o PC). Não é garantia: confira o que ela faz.': 'The AI writes and runs without asking, except dangerous things (formatting, deleting system folders, registry, shutting down the PC). Not a guarantee: check what it does.',
             'Pergunta antes e vale por 10 minutos. A IA usa até 3 programas em segundo plano, com um mouse virtual, sem mexer no seu. Jogos e programas de administrador não funcionam. Para parar, mova o mouse para o canto superior esquerdo. O modelo precisa enxergar imagens.': 'Asks first and lasts 10 minutes. The AI uses up to 3 programs in the background with a virtual mouse, without touching yours. Games and admin programs do not work. To stop, move the mouse to the top-left corner. The model must see images.',
             'Modelos': 'Models', 'Outros': 'Other', 'Modelos que o Lume ainda não reconhece direito (sem logo ou de marca nova). Alguns podem não ser de chat.': 'Models Lume does not recognize well yet (no logo or a new brand). Some may not be chat models.',
-            'Minimizar': 'Minimize', 'Maximizar': 'Maximize', 'Fechar': 'Close',
+            'Mostrar modelos pagos do Pollinations': 'Show paid Pollinations models', 'Tira o limite de preço e mostra os modelos que só aceitam pollen pago. Cada mensagem gasta o seu saldo.': 'Removes the price cap and shows models that only accept paid pollen. Each message spends your balance.', 'pago': 'paid', 'Para separar quest e pago, a chave precisa da permissão de ver o uso da conta (account:usage).': 'To split quest and paid, the key needs the account usage permission (account:usage).', 'O servidor desse provedor caiu (não é a sua chave nem o Lume). Espere um pouco ou use o mesmo modelo de outro provedor.': 'That provider’s server is down (not your key, not Lume). Wait a bit or use the same model from another provider.', 'Usar cache de prompt': 'Use prompt caching', 'Cache de prompt': 'Prompt cache', 'Nos modelos com o ícone de banco de dados, o texto repetido da conversa pode ser cobrado mais barato. Vários fazem isso sozinhos, mesmo com a caixa desligada.': 'On models with the database icon, the repeated part of the chat can be billed cheaper. Many do it on their own, even with this off.', 'Minimizar': 'Minimize', 'Maximizar': 'Maximize', 'Fechar': 'Close',
             '📊 Desempenho': '📊 Performance', 'Status: Ocioso': 'Status: Idle', 'Palavras/s: --': 'Words/s: --',
             'Palavras/s': 'Words/s', 'N/D': 'N/A', ' (est.)': ' (est.)',
             'Não conectado ao servidor.': 'Not connected to the server.', 'Conectar': 'Connect',
@@ -3092,16 +3101,21 @@
             fin(m); return MODELS.filter(x => x !== m && fin(x).grp === m.grp && x.pk === m.pk && !isLocalM(x) && !x.phone && x.tabs.includes(tab) && isAvail(x)).sort((a, b) => costRank(a) - costRank(b));
         }
         function providerSelect(items, cur) {
-            return miniSelect(items.map(m => ({ value: m.id, label: providerName(m) + provInfo(m), title: m.warn || '', color: m.pol ? 'var(--k-paid)' : isLocalM(m) ? 'var(--k-local)' : 'var(--k-cloud)' })), cur.id, v => pickSize(v), tr('Provedor'));
+            return miniSelect(items.map(m => ({ value: m.id, label: providerName(m) + provInfo(m), db: m.priceCache > 0 ? tr('Cache de prompt') + ': ' + polK(m.priceCache) + ' ' + tr('pollen/1k') : '', title: m.warn || '', color: m.pol ? 'var(--k-paid)' : isLocalM(m) ? 'var(--k-local)' : 'var(--k-cloud)' })), cur.id, v => pickSize(v), tr('Provedor'));
+        }
+        function dbIcon(tip) {   // banco de dados: este modelo anuncia cache de prompt
+            const s = document.createElement('span'); s.className = 'db-ic'; s.title = tip; s.style.cssText = 'display:inline-block;vertical-align:-2px;margin-left:6px;color:#4da3ff';
+            s.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>';
+            return s;
         }
         function miniSelect(opts, value, onChange, title) {   // lista suspensa propria (a do navegador ficava feia dentro do seletor de modelos): abre para baixo dentro da propria linha
             const wrap = document.createElement('div'); wrap.className = 'ms'; wrap.title = title || '';
             const cur = opts.find(o => o.value === value) || opts[0] || { label: '', color: '' };
             const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'ms-btn';
-            const t = document.createElement('span'); t.textContent = cur.label; t.style.color = cur.color || ''; const ar = document.createElement('i'); ar.className = 'ms-arrow'; btn.append(t, ar);
+            const t = document.createElement('span'); t.textContent = cur.label; t.style.color = cur.color || ''; if (cur.db) t.appendChild(dbIcon(cur.db)); const ar = document.createElement('i'); ar.className = 'ms-arrow'; btn.append(t, ar);
             const panel = document.createElement('div'); panel.className = 'ms-panel';
             opts.forEach(o => {
-                const it = document.createElement('div'); it.className = 'ms-opt' + (o.value === value ? ' sel' : '') + (o.disabled ? ' dis' : ''); it.textContent = o.label; if (o.title) it.title = o.title; it.style.color = o.color || '';
+                const it = document.createElement('div'); it.className = 'ms-opt' + (o.value === value ? ' sel' : '') + (o.disabled ? ' dis' : ''); it.textContent = o.label; if (o.title) it.title = o.title; it.style.color = o.color || ''; if (o.db) it.appendChild(dbIcon(o.db));
                 it.onclick = e => { e.stopPropagation(); if (o.disabled) return; wrap.classList.remove('open'); onChange(o.value); };
                 panel.appendChild(it);
             });
@@ -3161,13 +3175,20 @@
         }
         setInterval(() => { if (modelById(selectedModel) && modelById(selectedModel).cf) refreshCfUsage(true); }, 60000);
         // ---------- Pollinations: modelos que gastam "pollen" (saldo grande de graca nas missoes); o saldo aparece no topo do chat ----------
+        async function setPolPaid(on) {
+            try { await fetch(API + '/api/save_config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pol_show_paid: on }) }); } catch (e) { showInfo(tr('Servidor não respondeu.')); return; }
+            loadPollinationsModels();
+        }
+        async function setPolCache(on) {
+            try { await fetch(API + '/api/save_config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pol_prompt_cache: on }) }); } catch (e) { showInfo(tr('Servidor não respondeu.')); }
+        }
         async function loadPollinationsModels() {
             if (!(auth.local || auth.authed) || isGuest()) return;
             let d; try { d = await (await fetch(API + '/api/pollinations_models')).json(); } catch (e) { return; }
             for (let i = MODELS.length - 1; i >= 0; i--) if (MODELS[i].pol) MODELS.splice(i, 1);
             if (d.error && !(d.models || []).length) showInfo(tr('Não consegui carregar os modelos do Pollinations: {e}', { e: d.error }), 8000);
             (d.models || []).forEach(x => {
-                MODELS.push(Object.assign({ id: 'pol:' + x.id, fam: 'pol:' + x.id, famName: x.name, params: x.name, label: x.name + ' (Pollinations · ' + x.provider + ')', icon: 'cloud', tabs: x.tabs === 'code' ? ['code'] : (x.tabs === 'both' || /(^|\/)gpt/i.test(x.id)) ? ['chat', 'code'] : ['chat'], cloud: true, pol: true, paid: !x.free, free: !!x.free, provider: x.provider, warn: x.warn || '', success: x.success, official: !!x.official, prio: !!x.prio, reasoning: !!x.reasoning, effort: !!x.effort, efforts: x.efforts || null, tools: x.tools, rpm: x.rpm, lat: x.p50 || 0,
+                MODELS.push(Object.assign({ id: 'pol:' + x.id, fam: 'pol:' + x.id, famName: x.name, params: x.name, label: x.name + ' (Pollinations · ' + x.provider + ')', icon: 'cloud', tabs: x.tabs === 'code' ? ['code'] : (x.tabs === 'both' || /(^|\/)gpt/i.test(x.id)) ? ['chat', 'code'] : ['chat'], cloud: true, pol: true, paid: !x.free, paidOnly: !!x.paid_only, priceCache: x.pcache || 0, free: !!x.free, provider: x.provider, warn: x.warn || '', success: x.success, official: !!x.official, prio: !!x.prio, reasoning: !!x.reasoning, effort: !!x.effort, efforts: x.efforts || null, tools: x.tools, rpm: x.rpm, lat: x.p50 || 0,
                     health: x.health, vision: !!x.vision, ctx: x.ctx || 32768, priceIn: x.pin, priceOut: x.pout, speed: x.speed || 0, created: x.created || 0 }, parseDyn(x.id, x.name)));
             });
             if (String(config.model).startsWith('pol:') && modelById(config.model) && currentTab === 'chat') selectedModel = config.model;
@@ -3185,10 +3206,13 @@
         }
         function paintPolUsage() {
             const u = polUsage; if (!u || u.balance == null) return;
-            const b = $('pol-badge'), m = modelById(selectedModel); b.className = u.balance < 0.03 ? 'bad' : u.balance < 0.1 ? 'warn' : '';
-            b.style.display = m && m.pol ? 'inline-block' : 'none'; b.textContent = '🌸 ' + u.balance.toFixed(3) + ' pollen';
+            const b = $('pol-badge'), m = modelById(selectedModel), split = u.quest != null && u.paid != null;
+            const wallet = split && m && m.paidOnly ? u.paid : u.balance;   // modelo so pago gasta apenas o pollen comprado
+            b.className = wallet < 0.03 ? 'bad' : wallet < 0.1 ? 'warn' : '';
+            b.style.display = m && m.pol ? 'inline-block' : 'none'; const usesPaid = split && (m && m.paidOnly || u.quest <= 0);   // so o contador da moeda que este modelo vai gastar (as missoes saem primeiro)
+            b.textContent = !split ? '🌸 ' + u.balance.toFixed(3) + ' pollen' : usesPaid ? '💎 ' + u.paid.toFixed(3) + ' ' + tr('pago') : '🌸 ' + u.quest.toFixed(3) + ' quest';
             const per = m && m.priceIn != null ? (500 * m.priceIn + 500 * m.priceOut) / 1e6 : 0;
-            b.title = tr('Saldo de pollen do Pollinations.') + (per ? ' ' + tr('Uma mensagem média neste modelo custa ≈{c} pollen (uns {n} mensagens com o saldo).', { c: per.toFixed(5), n: Math.floor(u.balance / per).toLocaleString(curLang() === 'en' ? 'en-US' : 'pt-BR') }) : '') + ' ' + tr('Clique para abrir o Pollinations.');
+            b.title = tr('Saldo de pollen do Pollinations.') + (split ? '' : ' ' + tr('Para separar quest e pago, a chave precisa da permissão de ver o uso da conta (account:usage).')) + (per ? ' ' + tr('Uma mensagem média neste modelo custa ≈{c} pollen (uns {n} mensagens com o saldo).', { c: per.toFixed(5), n: Math.floor(wallet / per).toLocaleString(curLang() === 'en' ? 'en-US' : 'pt-BR') }) : '') + ' ' + tr('Clique para abrir o Pollinations.');
         }
         let vdCredits = null, vdAt = 0;   // saldo de creditos do VoidAI (so aparece com um modelo dele escolhido)
         async function refreshVdCredits(force) {
@@ -4789,6 +4813,8 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                 $('groq-status').classList.toggle('ok', st.groq_key_saved);
                 $('or-status').textContent = tr(st.openrouter_key_saved ? 'chave salva ✓' : 'não salva'); $('or-status').classList.toggle('ok', st.openrouter_key_saved);
                 $('cf-status').textContent = tr(st.cloudflare_saved ? 'salvo ✓' : 'não salvo'); $('cf-status').classList.toggle('ok', st.cloudflare_saved);
+                if ($('opt-polpaid')) $('opt-polpaid').checked = !!st.pol_show_paid;
+                if ($('opt-polcache')) $('opt-polcache').checked = st.pol_prompt_cache !== false;
                 $('pol-status').textContent = tr(st.pollinations_saved ? 'chave salva ✓' : 'não salva'); $('pol-status').classList.toggle('ok', st.pollinations_saved);
                 $('tdc-status').textContent = tr(st.tomdacat_saved ? 'chave salva ✓' : 'não salva'); $('tdc-status').classList.toggle('ok', st.tomdacat_saved);
                 $('vc-status').textContent = tr(st.vercel_saved ? 'chave salva ✓' : 'não salva'); $('vc-status').classList.toggle('ok', st.vercel_saved);

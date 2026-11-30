@@ -40,7 +40,11 @@ import uuid
 import zlib
 import plistlib
 import functools
-import webview
+SERVER_ONLY = "--server" in sys.argv or bool(os.environ.get("LUME_SERVER"))   # sem janela: so o servidor web e as contas (para um PC ligado 24 h)
+try: import webview
+except ImportError:
+    if not SERVER_ONLY: raise
+    webview = None
 import concurrent.futures
 
 try:
@@ -85,7 +89,7 @@ except Exception: lumemcp = None
 try: import lumebrowser   # ponte com a extensao do navegador (a IA usa as abas do navegador do dono)
 except Exception: lumebrowser = None
 CERTS_DIR = os.path.join(BASE_DIR, "certs")
-HTTPS_PORT = 8443
+HTTPS_PORT = int(os.environ.get("LUME_HTTPS_PORT") or 8443)
 APP_NAME = "Lume"
 import guests as guests_mod   # contas de amigos (/share) e painel (/dashboard)
 # Provedores compativeis com a API da OpenAI que o Lume usa so com os modelos gratis: prefixo -> (campo da chave, endereco, nome, segundos entre testes de saude)
@@ -128,7 +132,7 @@ guest_recent = {}       # id do amigo -> horarios das ultimas respostas (limite 
 guest_lock = threading.Lock()
 login_recent_fails = []  # horarios das senhas erradas de qualquer IP (trava global contra tentativas pela internet)
 # Versao: "1.2" = versao nova com novidades (o numero depois do ponto sobe); "1.2.01", "1.2.02"... = correcoes (patches) dessa versao.
-VERSION = "4.0"
+VERSION = "4.1"
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")     # chaves de API, pasta de trabalho, uso
 def _owner_dir():
     """accounts/<dono>/: conversas e preferencias do dono. Na primeira vez COPIA (nao move) os history.json/state.json antigos da pasta do app."""
@@ -512,6 +516,7 @@ def load_config():
     cfg.setdefault("pet_size", 200)              # tamanho do pet em % (100% = 80 px)
     cfg.setdefault("pet_snap", True)             # grudar na borda da tela quando soltar perto dela
     cfg.setdefault("quick_sel_hotkey", True)     # Ctrl+Alt+Espaco: abre a caixinha com o texto selecionado no app da frente (explicar, traduzir, resumir, corrigir)
+    cfg.setdefault("pol_prompt_cache", True)     # dicas de cache de prompt nos modelos do Pollinations que anunciam cache
     cfg.setdefault("log_share", False)           # enviar logs de diagnostico ao servidor do dono (feedback_url); desligado de fabrica
     cfg.setdefault("log_full", True)              # o terminal mostra cada mensagem crua da IA, o raciocinio e os resultados (desligue em Configuracoes se for muito)
     cfg.setdefault("ui_lang", "pt")
@@ -2682,7 +2687,12 @@ POL_MODELS = [
     # modelos que ja existiam oficiais: a versao da comunidade (mais barata) vira a padrao e a oficial fica de reserva (o Lume ordena pelo preco)
     ("moonshotai/kimi-k2.6", {"tabs": "both"}), ("moonshotai/kimi-k3", {"tabs": "both", "keep": True}), ("community/vendouple/kimi-k3", {"tabs": "both", "prio": True}), ("community/Catniti/kimi-k3", {"tabs": "both"}), ("community/Catniti/mimo-v2.6-pro", {}),
     ("community/YoannDev90/nvidia-mistral-large-4-1t-a52b:free", {"free": True, "tabs": "both"}), ("community/JustScriptzz/gpt-6.1-terra", {"tabs": "both"}),
-    ("community/vendouple/qwen-3.8-max", {"tabs": "both"}), ("qwen/qwen3.8-2.4t-a95b", {"tabs": "both", "keep": True}),   # o oficial (mais caro) e o mesmo Qwen 3.8 Max: fica de reserva
+    ("community/JustScriptzz/gemini-4-neon", {"tabs": "both", "keep": True}), ("community/vendouple/gemini-4-neon", {"tabs": "both", "keep": True}), ("community/vendouple/gemini-4-carbon", {"tabs": "both", "keep": True}),
+    ("community/Catniti/gemini-4-hydrogen", {"tabs": "both", "keep": True}), ("community/chigwell/gemini-4-argon", {"tabs": "both"}), ("community/Catniti/glm-5.3-flash", {"tabs": "both", "keep": True}), ("community/Saauf/grok-4.20-fast", {"tabs": "both"}), ("community/MarcosFRG/deepseek-v4.1-flash-1017", {"tabs": "both"}),
+    ("openai/gpt-6.2-sol", {"tabs": "both", "keep": True}), ("minimax/minimax-m3.1-flash", {"tabs": "both"}), ("qwen/qwen3.8-flash", {"tabs": "both"}), ("qwen/qwen3.7-flash", {"tabs": "both"}), ("x-ai/grok-4.3", {"tabs": "both"}),
+    ("qwen/qwen4-max", {"tabs": "both", "keep": True}),
+    ("x-ai/grok-4.6", {"tabs": "both"}), ("x-ai/grok-4.20", {"tabs": "both"}), ("deepseek/deepseek-v4.1-flash-1017", {"tabs": "both"}), ("anthropic/claude-haiku-5.5", {"tabs": "both"}), ("perplexity/sonar", {"tabs": "both"}), ("z-ai/glm-5.3-flash", {"tabs": "both"}),
+    ("tencent/hy4-flash", {"tabs": "both"}), ("mistralai/mistral-large-4", {"tabs": "both"}), ("moonshotai/kimi-k3.1-pro", {"tabs": "both", "keep": True}), ("google/gemini-2.5-flash-lite", {"tabs": "both"}),
     ("community/scriptsnsenses-sys/deepseek-v4-flash-0731", {"free": True, "tabs": "both"}),
     ("mistralai/mistral-large-3", {"tabs": "both"}),
     ("community/CloudCompile/poolside-laguna-s-2.1:free", {"free": True, "tabs": "code"}),   # o Laguna sem cartao (o da Vercel exige cartao)
@@ -2796,18 +2806,23 @@ def pollinations_models(cfg):
     """Cada provedor e um modelo a parte ([{id, name, provider, ctx, vision, pin, pout, free, health, success, speed}]); a interface junta os que sao o mesmo modelo."""
     key = cfg.get("pollinations_api_key") or ""
     cat = pollinations_catalog(key); out = []; lat = pol_latency(key)
-    for mid, ex in POL_MODELS:
+    show_paid = bool(cfg.get("pol_show_paid")); entries = list(POL_MODELS)
+    if show_paid:   # "mostrar modelos pagos": sem teto de preco, e entram todos os modelos oficiais de texto que so aceitam pollen pago
+        have = {m for m, _ in entries}
+        entries += [(mid, {"tabs": "both"}) for mid, m in cat.items() if mid not in have and m.get("paid_only") and not m.get("community") and (m.get("category") or "text") == "text"]
+    for mid, ex in entries:
         m = cat.get(mid) or {}; pin, pout = _pol_price(m) if m else (ex.get("pin", 0.0), ex.get("pout", 0.0))
         if m and not m.get("pricing"): pin, pout = ex.get("pin", 0.0), ex.get("pout", 0.0)
         hl = m.get("health") or {}; inm = m.get("input_modalities") or ["text"]
         free = bool(ex.get("free")) or (bool(m) and pin == 0 and pout == 0)
         try: pimg = float(((m.get("pricing") or {}).get("promptImageTokens")) or 0) * 1e6 if m else 0.0
         except (TypeError, ValueError): pimg = 0.0
-        if not free and not ex.get("keep") and max(pin, pout, pimg) > POL_MAX_PRICE: continue   # caro demais para o seu orcamento
+        if not show_paid and not free and not ex.get("keep") and max(pin, pout, pimg) > POL_MAX_PRICE: continue   # caro demais para o seu orcamento
         out.append({"id": mid, "name": m.get("title") or mid.split("/")[-1], "provider": mid.split("/")[1] if mid.startswith("community/") else "oficial",
                     "ctx": m.get("context_length") or 128000, "vision": "image" in inm, "pin": pin, "pout": pout, "free": free, "guess": bool(ex.get("guess")),
                     "health": hl.get("status") or ("degraded" if ex.get("flaky") else "?"), "success": hl.get("success_rate"), "created": m.get("created"), "official": not mid.startswith("community/"), "prio": bool(ex.get("prio")), "speed": ex.get("speed", 0), "tabs": ex.get("tabs", "chat"),
-                    "warn": ex.get("warn") or (f"Limite de {m['per_user_rpm']} pedidos por minuto: se mandar varias mensagens seguidas pode dar erro de limite." if m.get("per_user_rpm") and m["per_user_rpm"] <= 5 else ""),
+                    "paid_only": bool(m.get("paid_only")), "pcache": _pol_cache_price(m),
+                    "warn": ex.get("warn") or ("Só funciona com pollen pago (o pollen grátis das missões não vale)." if m.get("paid_only") else "") or (f"Limite de {m['per_user_rpm']} pedidos por minuto: se mandar varias mensagens seguidas pode dar erro de limite." if m.get("per_user_rpm") and m["per_user_rpm"] <= 5 else ""),
                     "reasoning": bool(m) and ("reasoning" in (m.get("capabilities") or []) or bool(m.get("reasoning"))), "effort": "reasoning_effort" in (m.get("supported_parameters") or []),
                     "tools": ("tool_calling" in (m.get("capabilities") or []) or bool(m.get("tools"))) if m else None, "rpm": m.get("per_user_rpm"), "p50": lat.get(mid),
                     "efforts": _pol_effort_ok.get(mid) or (cfg.get("pol_effort_ok") or {}).get(mid)})
@@ -2818,6 +2833,27 @@ def pol_chain(slug, cfg):
     return [slug]
 
 POL_HTTP_ERRORS = {401: "Chave do Pollinations invalida (401). Confira a chave em Configuracoes.", 403: "A chave do Pollinations nao tem permissao (403).", 402: "Saldo de pollen insuficiente (402). Ganhe pollen nas missoes ou compre mais.", 429: "Limite do Pollinations atingido (429). Espere um pouco."}
+
+def _pol_cache_price(m):
+    """Preco (pollen por milhao) do token de entrada lido do cache; 0 = o modelo nao anuncia cache de prompt."""
+    try: return float(((m or {}).get("pricing") or {}).get("promptCachedTokens") or 0) * 1e6
+    except (TypeError, ValueError): return 0.0
+
+def _pol_cache_hints(payload, slug):
+    """Dicas de cache de prompt: uma chave estavel por conversa e, no Claude e no Nova (que so guardam o que for marcado), cache_control no sistema e na ultima mensagem."""
+    msgs = payload["messages"] = list(payload["messages"])
+    first = next((m for m in msgs if m["role"] == "user"), {})
+    seed = slug + str(msgs[0].get("content"))[:2000] + str(first.get("content"))[:500] if msgs else slug
+    payload["prompt_cache_key"] = "lume-" + hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest()[:24]
+    if not re.match(r"(anthropic/claude|amazon/nova)", slug) or sum(len(str(m.get("content"))) for m in msgs) < 4000: return
+    for i in {0, len(msgs) - 1}:
+        c = msgs[i].get("content")
+        if not c: continue
+        blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [dict(b) for b in c]
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        msgs[i] = dict(msgs[i], content=blocks)
+
+POL_RETRY_CODES = (500, 502, 503, 504, 520, 521, 522, 523, 524, 530)
 
 def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=False, effort=None):
     """Gera ('content'|'thinking'|'stats'|'status', valor) pela API compativel com OpenAI do Pollinations; no DeepSeek V4.1, se o provedor cair antes de responder tenta o proximo mais barato."""
@@ -2842,11 +2878,14 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
             known = _pol_effort_ok.get(cand) or (cfg.get("pol_effort_ok") or {}).get(cand)
             payload["reasoning_effort"] = (_near_effort(want, known) if known else want) or want
         if agent and (caps is None or caps["tools"]): payload["tools"] = NATIVE_TOOLS_WEB if agent == "web" else (NATIVE_TOOLS_COMP + [t for t in (lumemcp.native_tools() if lumemcp else []) if t["function"]["name"].startswith("mcp__browser__")]) if agent == "comp" else (NATIVE_TOOLS + (lumemcp.native_tools() if lumemcp else []))   # aba Code: chamada de ferramenta nativa (so se o modelo tem a capacidade)
+        plain = None
+        if cfg.get("pol_prompt_cache", True) and _pol_cache_price(pollinations_catalog(key).get(cand)) > 0:
+            plain = payload["messages"]; _pol_cache_hints(payload, cand)
         t0 = time.time()
         hdr = {"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "lume-app"}
         try:
             response = None
-            for attempt in range(3):
+            for attempt in range(4):
                 try:
                     response = _cloud_open(urllib.request.Request(POL_API + "/v1/chat/completions", data=json.dumps(payload).encode(), headers=hdr), "O Pollinations"); break
                 except urllib.error.HTTPError as e0:
@@ -2855,12 +2894,16 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
                         try: wait = min(15.0, float(e0.headers.get("Retry-After") or 3))
                         except ValueError: wait = 3.0
                         yield "status", f"Limite de pedidos do provedor; esperando {wait:.0f} s"; time.sleep(wait); continue
+                    if (e0.code in POL_RETRY_CODES or "DEPLOYMENT_NOT_FOUND" in body0) and attempt < 3:   # queda do provedor antes de responder (502 etc.): tenta de novo sozinho
+                        yield "status", f"O provedor falhou ({e0.code}); tentando de novo ({attempt + 1}/3)"; time.sleep(2 ** attempt); continue
                     if e0.code == 400 and "reasoning_effort" in payload and attempt < 2:   # o erro diz quais niveis o modelo aceita: usa o mais proximo e lembra
                         mm = re.search(r"upported values are:?([^.\"]*)", body0); ok = [x for x in re.findall(r"'(\w+)'", mm.group(1)) if x in EFFORT_ORDER] if mm else []
                         if ok: _pol_effort_ok[cand] = ok; _remember_efforts(cand, ok); payload["reasoning_effort"] = _near_effort(payload["reasoning_effort"], ok)
                         else: payload.pop("reasoning_effort")
                         continue
                     if e0.code == 400 and "tools" in payload and attempt < 2: payload.pop("tools"); continue   # nem ferramentas nativas: volta ao formato de texto
+                    if e0.code == 400 and "prompt_cache_key" in payload and attempt < 3:   # o provedor nao aceitou as dicas de cache: manda sem elas
+                        payload.pop("prompt_cache_key"); payload["messages"] = plain; continue
                     raise _PolHTTP(e0.code, body0)
         except _PolHTTP as e:
             msg = e.body[:200]
@@ -3675,7 +3718,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             key = load_config().get("pollinations_api_key") or ""
             if not key: return self.send_json({"error": "sem chave"}, 400)
             try:
-                with _pol_req("/account/balance", key, timeout=15) as r: return self.send_json({"balance": json.load(r).get("balance")})
+                with _pol_req("/account/balance", key, timeout=15) as r: d = json.load(r)
+                w = d.get("accountBalance") or {}   # so vem se a chave tem a permissao account:usage: separa o pollen das missoes (tier) do comprado (paid)
+                return self.send_json({"balance": d.get("balance"), "quest": w.get("tier"), "paid": w.get("paid")})
             except Exception as e: return self.send_json({"error": str(e)[:160]}, 502)
         if p == '/api/cloudflare_usage':
             if not local: return self.send_json({"error": "local_only"}, 403)
@@ -3704,7 +3749,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(out)
         if p == '/api/config_status':
             cfg = load_config()
-            return self.send_json({"groq_key_saved": bool(cfg.get("groq_api_key")), "openrouter_key_saved": bool(cfg.get("openrouter_api_key")), "cloudflare_saved": all(cf_creds(cfg)), "pollinations_saved": bool(cfg.get("pollinations_api_key")), "tomdacat_saved": bool(cfg.get("tomdacat_api_key")), "vercel_saved": bool(cfg.get("vercel_api_key")), "llm7_saved": bool(cfg.get("llm7_api_key")), "x_saved": {p: bool(cfg.get(v[0])) for p, v in X_PROVIDERS.items()}, "aichixia_saved": bool(cfg.get("aichixia_api_key")), "aihubmix_saved": bool(cfg.get("aihubmix_api_key")), "literouter_saved": bool(cfg.get("literouter_api_key")),  "feedback_url": cfg.get("feedback_url", ""), "exa_key_saved": bool(exa_api_key(cfg)), "search_provider": cfg.get("search_provider", "auto"), "exa_type": cfg.get("exa_type", "lite"), "search_results": max_results(), "search_daily_limit": cfg.get("search_daily_limit", 100), "exa_today": exa_searches_today(), "auto_allow": bool(cfg.get("auto_allow")), "computer_control": bool(cfg.get("computer_control")) and computer_supported(), "computer_supported": computer_supported(), "max_agent_steps": int(cfg.get("max_agent_steps") or MAX_AGENT_STEPS), "workdir": get_workdir(cfg) if local else "", "default_workdir": BASE_DIR if local else ""})
+            return self.send_json({"pol_show_paid": bool(cfg.get("pol_show_paid")), "pol_prompt_cache": bool(cfg.get("pol_prompt_cache", True)), "groq_key_saved": bool(cfg.get("groq_api_key")), "openrouter_key_saved": bool(cfg.get("openrouter_api_key")), "cloudflare_saved": all(cf_creds(cfg)), "pollinations_saved": bool(cfg.get("pollinations_api_key")), "tomdacat_saved": bool(cfg.get("tomdacat_api_key")), "vercel_saved": bool(cfg.get("vercel_api_key")), "llm7_saved": bool(cfg.get("llm7_api_key")), "x_saved": {p: bool(cfg.get(v[0])) for p, v in X_PROVIDERS.items()}, "aichixia_saved": bool(cfg.get("aichixia_api_key")), "aihubmix_saved": bool(cfg.get("aihubmix_api_key")), "literouter_saved": bool(cfg.get("literouter_api_key")),  "feedback_url": cfg.get("feedback_url", ""), "exa_key_saved": bool(exa_api_key(cfg)), "search_provider": cfg.get("search_provider", "auto"), "exa_type": cfg.get("exa_type", "lite"), "search_results": max_results(), "search_daily_limit": cfg.get("search_daily_limit", 100), "exa_today": exa_searches_today(), "auto_allow": bool(cfg.get("auto_allow")), "computer_control": bool(cfg.get("computer_control")) and computer_supported(), "computer_supported": computer_supported(), "max_agent_steps": int(cfg.get("max_agent_steps") or MAX_AGENT_STEPS), "workdir": get_workdir(cfg) if local else "", "default_workdir": BASE_DIR if local else ""})
         if p == '/api/models_status':
             tags = ollama_tags(); running = tags is not None
             used, total, _ = get_gpu_metrics()
@@ -3935,8 +3980,8 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 if k in data:
                     try: data[k] = max(lo, min(hi, int(data[k])))
                     except (TypeError, ValueError): return self.send_json({"error": "Opcao de pesquisa invalida."}, 400)
-            for k in ("max_agent_steps", "groq_api_key", "openrouter_api_key", "pollinations_api_key", "cloudflare_api_token", "cloudflare_account_id", "exa_api_key", "tomdacat_api_key", "vercel_api_key", "llm7_api_key", "aichixia_api_key", "aihubmix_api_key", "literouter_api_key", "aichixia_api_key_backup", "aihubmix_api_key_backup", "literouter_api_key_backup", "paxsenix_api_key", "paxsenix_api_key_backup", "voidai_api_key", "voidai_api_key_backup", "tokenreply_api_key", "tokenreply_api_key_backup", "groq_api_key_backup", "openrouter_api_key_backup", "pollinations_api_key_backup", "tomdacat_api_key_backup", "vercel_api_key_backup", "llm7_api_key_backup", "workdir", "search_provider", "exa_type", "search_results", "search_daily_limit", "auto_allow", "computer_control", "feedback_url", "feedback_key", *X_KEY_FIELDS):
-                if k in data: cfg[k] = bool(data[k]) if k in ("auto_allow", "computer_control") else data[k].strip() if k.endswith(("_key", "_token", "_id", "_backup", "_url")) else data[k]
+            for k in ("max_agent_steps", "groq_api_key", "openrouter_api_key", "pollinations_api_key", "cloudflare_api_token", "cloudflare_account_id", "exa_api_key", "tomdacat_api_key", "vercel_api_key", "llm7_api_key", "aichixia_api_key", "aihubmix_api_key", "literouter_api_key", "aichixia_api_key_backup", "aihubmix_api_key_backup", "literouter_api_key_backup", "paxsenix_api_key", "paxsenix_api_key_backup", "voidai_api_key", "voidai_api_key_backup", "tokenreply_api_key", "tokenreply_api_key_backup", "groq_api_key_backup", "openrouter_api_key_backup", "pollinations_api_key_backup", "tomdacat_api_key_backup", "vercel_api_key_backup", "llm7_api_key_backup", "workdir", "search_provider", "exa_type", "search_results", "search_daily_limit", "auto_allow", "computer_control", "pol_show_paid", "pol_prompt_cache", "feedback_url", "feedback_key", *X_KEY_FIELDS):
+                if k in data: cfg[k] = bool(data[k]) if k in ("auto_allow", "computer_control", "pol_show_paid", "pol_prompt_cache") else data[k].strip() if k.endswith(("_key", "_token", "_id", "_backup", "_url")) else data[k]
             save_config(cfg)
             secrets_sent = [k for k in ("aichixia_api_key", "aihubmix_api_key", "literouter_api_key", "aichixia_api_key_backup", "aihubmix_api_key_backup", "literouter_api_key_backup", "paxsenix_api_key", "paxsenix_api_key_backup", "voidai_api_key", "voidai_api_key_backup", "tokenreply_api_key", "tokenreply_api_key_backup", "groq_api_key_backup", "openrouter_api_key_backup", "pollinations_api_key_backup", "tomdacat_api_key_backup", "vercel_api_key_backup", "llm7_api_key_backup", "groq_api_key", "openrouter_api_key", "pollinations_api_key", "tomdacat_api_key", "vercel_api_key", "llm7_api_key", "cloudflare_api_token", "exa_api_key", *X_KEY_FIELDS) if k in data]
             log("CONFIG", "Configuracoes salvas (" + ", ".join([k for k in data if k not in secrets_sent] + [f"chave {k.split('_')[0]}" for k in secrets_sent]) + ")", COLOR_GREEN)
@@ -5711,6 +5756,13 @@ if __name__ == '__main__':
         try:
             with open(_hf("ready"), "w") as f: f.write(str(os.getpid()))   # o app antigo solta a porta agora
         except OSError: pass
+    if SERVER_ONLY:
+        threading.Thread(target=model_updater_loop, daemon=True).start()
+        if lumemcp: threading.Thread(target=lambda: lumemcp.sync(load_config().get("mcp_servers") or {}), daemon=True).start()
+        log("INICIO", f"Modo servidor (sem janela) na porta {PORT}. Ctrl+C para sair.", COLOR_GREEN)
+        try: start_server()   # fica aqui ate o processo ser encerrado
+        except KeyboardInterrupt: pass
+        sys.exit(0)
     threading.Thread(target=start_server, daemon=True).start()
     threading.Thread(target=start_ollama, daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()

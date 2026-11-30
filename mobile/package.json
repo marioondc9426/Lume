@@ -1,6 +1,6 @@
 {
   "name": "lume-mobile",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "Lume no Android via Capacitor (a pagina vem de ios/build_www.py --android --out mobile/www)",
   "dependencies": {

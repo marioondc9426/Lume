@@ -19,7 +19,7 @@ rw(os.path.join(A, "src", "main", "AndroidManifest.xml"), man)
 def gr(t):
     if "signingConfig signingConfigs.debug" not in t:
         t = t.replace("minifyEnabled false\n", "minifyEnabled false\n            signingConfig signingConfigs.debug\n", 1)
-    t = re.sub(r'versionName "[^"]*"', 'versionName "4.0"', t)
+    t = re.sub(r'versionName "[^"]*"', 'versionName "4.1"', t)
     return t
 rw(os.path.join(A, "build.gradle"), gr)
 

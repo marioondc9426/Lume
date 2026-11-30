@@ -8,6 +8,13 @@ How versions are numbered:
 - The number lives in `VERSION` at the top of `app.py` and shows in Settings > Updates.
 - Every version gets a Git tag (`v1.0`, `v1.1.01`...).
 
+## v4.1
+- Built-in image tool: the AI can create and edit images; you pick the model (price, description, health).
+- Android app and Lume Web (PWA, with install and update buttons); two-screen settings on phones.
+- Pollinations: many new models, optional paid models, quest/paid balance, automatic retry on provider errors, prompt caching.
+- Optional error reports and diagnostic logs, "copy report" on crashes, app builder with preset keys and accounts.
+- Server mode without a window (`--server`); closing the PC app also closes the terminal; GPU metrics on AMD and Intel.
+
 ## v3.1.01
 - **Linux working:** the 3.1 binary aborted on startup (the embedded Qt could not find the system's EGL); it now runs without GPU and opens on any machine (`LUME_GPU=1` turns that off). The window uses X11 mode, because on pure Wayland a frameless window cannot be dragged. Tested on CachyOS with KDE Plasma: open, drag, maximize, restore and resize work.
 - **AppImage:** the Linux workflow also builds `Lume-x86_64.AppImage` (download, `chmod +x` and double-click); it goes to the Release.

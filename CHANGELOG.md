@@ -6,7 +6,18 @@ Como numerar:
 - O número fica em `VERSION` no topo do `app.py` e aparece em Configurações > Atualizações.
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
-## v4.0.01 (em desenvolvimento)
+## v4.1
+- **Pollinations, cache de prompt:** caixa **Usar cache de prompt** (ligada de fábrica) em Configurações > Chaves de API. Nos modelos que anunciam cache, o Lume manda uma chave estável por conversa e, no Claude e no Nova, marca o trecho a guardar; se o provedor recusar, tenta sem. Esses modelos ganham um ícone de banco de dados no seletor de provedor, com o preço do cache. No Gemini não há marcação (a criação do cache cobra armazenamento); muitos modelos fazem cache sozinhos mesmo com a caixa desligada.
+- **Modo servidor (sem janela):** `python app.py --server` (ou `LUME_SERVER=1`) sobe só o servidor web e as contas, para um PC ou Linux ligado 24 h, sem precisar do pywebview. `LUME_HTTPS_PORT` muda a porta HTTPS.
+- **Pollinations, tentar de novo sozinho:** quando o provedor cai antes de responder (erros 500, 502, 503, 504, 52x, 530 ou `DEPLOYMENT_NOT_FOUND`), o Lume tenta mais 3 vezes (esperando 1, 2 e 4 s) mostrando "tentando de novo". Vale para todos os modelos da Pollinations.
+- **Pollinations, saldo separado:** o selo do topo mostra o contador da moeda que o modelo escolhido gasta: **quest** (pollen das missões) ou **pago** (modelo só pago, ou quest zerado); em modelo só pago a cor e a conta de mensagens usam o saldo pago. Precisa de uma chave com a permissão `account:usage`; sem ela continua o saldo único.
+- **Pollinations:** novos `x-ai/grok-4.6`, `x-ai/grok-4.20`, `deepseek/deepseek-v4.1-flash-1017`, `anthropic/claude-haiku-5.5`, `perplexity/sonar`, `z-ai/glm-5.3-flash`, `tencent/hy4-flash`, `mistralai/mistral-large-4`, `moonshotai/kimi-k3.1-pro`, `google/gemini-2.5-flash-lite`.
+- **Pollinations:** entra o `qwen/qwen4-max` (só pollen pago) e sai o Qwen 3.8 Max (`vendouple/qwen-3.8-max` e `qwen/qwen3.8-2.4t-a95b`).
+- **Pollinations:** novos `openai/gpt-6.2-sol`, `x-ai/grok-4.3`, `minimax/minimax-m3.1-flash`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `Catniti/gemini-4-hydrogen`, `Catniti/glm-5.3-flash`, `chigwell/gemini-4-argon`, `Saauf/grok-4.20-fast` e `MarcosFRG/deepseek-v4.1-flash-1017` (os dois Qwen e o do chigwell só aceitam pollen pago).
+- **Pollinations, modelos pagos:** nova caixa em Configurações > Chaves de API, **Mostrar modelos pagos do Pollinations** (desligada de fábrica). Ligada, tira o teto de preço e inclui os modelos oficiais que só aceitam pollen pago, com aviso em cada um. PC, celular e web.
+- **Pollinations:** novos `JustScriptzz/gemini-4-neon`, `vendouple/gemini-4-neon` e `vendouple/gemini-4-carbon`.
+- **Lume Web, atualizador:** quando uma versão nova é publicada, aparece "Tem uma versão nova do Lume" com o botão **Atualizar** (confere ao abrir, ao voltar para a aba e a cada 15 min). O service worker passa a pedir os arquivos sem o cache do navegador.
+- **Lume Web, instalar:** botão **Instalar o Lume** (aviso no canto e em Configurações) quando o navegador permite; no iPhone mostra o passo a passo do Safari.
 - **Pollinations:** novos modelos da comunidade: `Catniti/kimi-k3`, `Catniti/mimo-v2.6-pro` e `vendouple/deepseek-v4.1-flash-1017` (preços e saúde vêm do catálogo da Pollinations).
 - **Logs pelo Tailscale:** no montador, `feedback_url: "tailscale"` vira o endereço do Tailscale deste PC; `lume-feedback/start-tailscale.bat` sobe o servidor. A página `/logs` agora tem login próprio.
 - **Aviso de erro com "Copiar relatório" (celular e web):** quando o app dá um erro de JavaScript aparece uma faixa vermelha "O Lume deu um erro" com o botão **Copiar relatório** (versão, aparelho, hora e os últimos erros, sem chaves), para colar numa mensagem. Funciona mesmo sem o envio automático.

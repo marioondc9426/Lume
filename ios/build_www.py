@@ -27,7 +27,9 @@ if WEB:
     html = html.replace("Para salvar arquivos no iPhone, instale o .ipa mais recente do Lume.", "Não consegui salvar o arquivo neste navegador.")
     html = html.replace("Chat with cloud models right on your iPhone, no PC needed. Optionally connect to the Ollama on your PC.", "Chat with cloud models right in your browser, nothing to install. Your chats and keys stay in this browser only.")
     html = html.replace("<head>", '<head><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1b1b1f"><link rel="apple-touch-icon" href="pwa-192.png"><script>if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });</script>', 1)
+built = int(time.time())
 mark = '<script>window.__LUME_ANDROID=1;window.__LUME_NATIVE=2;</script>' if ANDROID else ''
+if WEB: mark += '<script>window.__LUME_WEB=1;window.__LUME_BUILT=%d;</script>' % built   # o atualizador compara com o version.json publicado
 PRESET = ARGS[ARGS.index("--preset") + 1] if "--preset" in ARGS else ""   # chaves e contas ja dentro do app (veja tools/build_app.py): o resultado tem SEGREDOS, nao publique
 if PRESET:
     _p = json.load(open(PRESET, encoding="utf-8")); assert isinstance(_p, dict), "o preset precisa ser um objeto JSON"
@@ -53,16 +55,16 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
     const r = e.request; if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;   // so os arquivos do proprio site; as APIs dos provedores nunca passam por aqui
-    e.respondWith(fetch(r).then(res => { if (res.ok) { const cp = res.clone(); caches.open(C).then(c => c.put(r, cp)); } return res; }).catch(() => caches.match(r)));
+    e.respondWith(fetch(r.url, { cache: 'no-cache' }).then(res => { if (res.ok) { const cp = res.clone(); caches.open(C).then(c => c.put(r, cp)); } return res; }).catch(() => caches.match(r)));
 });
-""" % int(time.time()))
+""" % built)
     try:
         from PIL import Image
         for n in (192, 512): Image.open(os.path.join(ROOT, "icons", "lume-mobile.png")).convert("RGB").resize((n, n), Image.LANCZOS).save(os.path.join(WWW, "pwa-%d.png" % n))
     except Exception as e: print("sem icones do PWA:", e, file=sys.stderr)
 
 # versao e lista de arquivos (o app compara "built" com a que ele tem)
-built = int(time.time()); version = (os.environ.get("GITHUB_SHA") or "local")[:7]
+version = (os.environ.get("GITHUB_SHA") or "local")[:7]
 json.dump({"built": built, "version": version}, open(os.path.join(WWW, "version.json"), "w"))
 files = sorted(os.path.relpath(os.path.join(r, f), WWW).replace(os.sep, "/") for r, _, fs in os.walk(WWW) for f in fs if f != "manifest.json")
 json.dump({"built": built, "version": version, "min_native": 1, "files": [{"p": p, "s": os.path.getsize(os.path.join(WWW, p))} for p in files]}, open(os.path.join(WWW, "manifest.json"), "w"))
