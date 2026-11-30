@@ -35,7 +35,7 @@ The code is fully open source: read it, change it, break it.
 - "Thinking" blocks for reasoning models, including several thinking rounds in one answer, and support for models that put `<think>` inside the text.
 - Web search on demand (Exa if you have a key, otherwise DuckDuckGo) with source cards.
 - Attach images, PDF, Word, Excel, PowerPoint and OpenDocument files, or paste them. If a file has an unsupported extension but is plain text, Lume offers to treat it as `.txt`.
-- Memory: Lume can suggest facts to remember ("Lembrar?") and you can delete any of them.
+- Memory: Lume can suggest facts to remember and you can delete any of them.
 - Live tokens/s, VRAM and GPU panel, context bar, English and Portuguese interface.
 - A modern interface with a collapsible sidebar and a start screen, plus themes (DeepSeek, Kimi, Claude, Ollama, Gemini, Perplexity styles) that change font, corners, layout and background, not just colors. You can build your own in the theme editor, or switch back to the classic interface in Settings.
 
@@ -79,7 +79,7 @@ The code is fully open source: read it, change it, break it.
 | **Ollama (local)** | Ollama installed | Free, private, runs on your GPU/CPU |
 | **Ollama Cloud** | Ollama account | One of the best, but doesn't include a wide variety of models.|
 | **OpenRouter** | API key | Lume only lists some free models |
-| **Cloudflare Workers AI** | API token + Account ID | 10,000 free neurons per day, with a usage monitor |
+| **Cloudflare Workers AI** | API token + Account ID | 10,000 free neurons per day, with a usage monitor (sucks ass)|
 | **Pollinations** | API key | Paid models use "pollen" (you earn some for free with quests). Shows your balance and the cost of each message |
 | **Groq** | API key | bad |
 | **...and many others** | API key | More free providers are added all the time (see [CHANGELOG.md](CHANGELOG.md)). Lume only lists free models, and models that stop answering disappear from the list until they work again |
@@ -98,7 +98,7 @@ Keys are stored only on your PC, in `config.json`. They are never uploaded anywh
 git clone https://github.com/marioondc9426/Lume.git
 cd Lume
 pip install -r requirements.txt
-python app.py        # or double-click run.bat
+run.bat       # or py app.py
 ```
 
 You also need [Ollama](https://ollama.com/download) for local models. Lume starts it for you.
@@ -135,6 +135,7 @@ Run `setup-hooks.bat` once if you want the `.exe` to rebuild automatically after
 
 The PC app is Windows only for now. Linux and macOS builds do not exist yet, and I will probably not make them unless people ask. The iPhone app is a beta: it is the least tested part. The Android app and the web version are new and were tested on an emulator and in headless browsers only.
 
+nvm linux is on
 The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 and most importantly: **100% free**.
