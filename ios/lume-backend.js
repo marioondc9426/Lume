@@ -10,7 +10,7 @@ window.__lumeBackend = true;
 window.__LUME_IOS = true;
 document.documentElement.classList.add('is-ios');
 const D = window.LUME_DATA || { POL_MODELS: [], VERCEL_MODELS: [], TDC_MODELS: [], POL_MAX_PRICE: 4.5, TDC_MAX_CR: 100, MODEL_EXCLUDE: '^$', GROQ_EXCLUDE: '^$' };
-const VERSION = '4.1';
+const VERSION = '5.0';
 const realFetch = window.fetch.bind(window);
 const enc = new TextEncoder();
 const POL_API = 'https://gen.pollinations.ai', OR_URL = 'https://openrouter.ai/api/v1', GROQ_URL = 'https://api.groq.com/openai/v1';
@@ -154,7 +154,8 @@ function polCacheHints(payload, slug) {
 }
 async function pollinationsModels(cfg) {
     const key = cfg.pollinations_api_key || '', cat = await polCatalog(key), lat = await polLatency(key), out = [];
-    const showPaid = !!cfg.pol_show_paid, entries = D.POL_MODELS.slice();
+    const tudo = unlocked(cfg, 'pollinations'), showPaid = tudo || !!cfg.pol_show_paid, entries = D.POL_MODELS.slice();
+    if (tudo) { const have = new Set(entries.map(e => e[0])); for (const [mid, m] of Object.entries(cat)) if (!have.has(mid) && (m.category || 'text') === 'text') entries.push([mid, { tabs: 'both' }]); }
     if (showPaid) { const have = new Set(entries.map(e => e[0])); for (const [mid, m] of Object.entries(cat)) if (!have.has(mid) && m.paid_only && !m.community && (m.category || 'text') === 'text') entries.push([mid, { tabs: 'both' }]); }
     for (const [mid, ex] of entries) {
         const m = cat[mid] || {}, has = !!cat[mid]; let [pin, pout] = has ? polPrice(m) : [ex.pin || 0, ex.pout || 0];
@@ -172,6 +173,8 @@ async function pollinationsModels(cfg) {
     }
     return out;
 }
+const unlocked = (cfg, p) => { const u = Array.isArray(cfg.unlock) ? cfg.unlock : []; return u.includes('all') || u.includes(p) || cfg[p + '_lock'] === false || cfg.all_lock === false; };
+const lockName = p => XPROV[p][0].replace('_api_key', '');
 async function openrouterModels() {
     const c = cache.or; if (c.v && now() - c.t < 3600) return c.v;
     const data = (await getJson(OR_URL + '/models', {}, 15000, 'O OpenRouter')).data || [], ex = re(D.MODEL_EXCLUDE), out = [];
@@ -179,28 +182,30 @@ async function openrouterModels() {
         const pr = m.pricing || {}; let free = false;
         try { free = ['prompt', 'completion', 'request', 'image'].every(k => (+pr[k] || 0) === 0) && pr.prompt != null; } catch (e) { free = false; }
         const arch = m.architecture || {}, outm = arch.output_modalities || ['text'], inm = arch.input_modalities || ['text'];
-        if (!free || JSON.stringify(outm) !== '["text"]' || !m.id || ex.test(m.id)) continue;
-        out.push({ id: m.id, name: m.name || m.id, ctx: m.context_length || 0, vision: inm.includes('image'), think: (m.supported_parameters || []).includes('reasoning') });
+        const tudo = unlocked(await loadConfig(), 'openrouter');
+        if (!m.id || !outm.includes('text') || (!tudo && (!free || JSON.stringify(outm) !== '["text"]' || ex.test(m.id)))) continue;
+        out.push({ id: m.id, free, name: m.name || m.id, ctx: m.context_length || 0, vision: inm.includes('image'), think: (m.supported_parameters || []).includes('reasoning') });
     }
     out.sort((a, b) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1); c.t = now(); c.v = out; return out;
 }
 async function groqModels(cfg) {
     const c = cache.groq; if (c.v && now() - c.t < 3600) return c.v; const ex = re(D.GROQ_EXCLUDE);
     const data = (await getJson(GROQ_URL + '/models', { Authorization: 'Bearer ' + cfg.groq_api_key }, 20000, 'O Groq')).data || [];
-    const out = data.filter(m => m.id && m.active !== false && !ex.test(m.id)).map(m => ({ id: m.id, ctx: m.context_window || 0, max_out: m.max_completion_tokens || 0 })).sort((a, b) => a.id < b.id ? -1 : 1);
+    const out = data.filter(m => m.id && (unlocked(cfg, 'groq') || (m.active !== false && !ex.test(m.id)))).map(m => ({ id: m.id, ctx: m.context_window || 0, max_out: m.max_completion_tokens || 0 })).sort((a, b) => a.id < b.id ? -1 : 1);
     c.t = now(); c.v = out; return out;
 }
 async function oaiModels(base, key) { return (await getJson(base + '/models', { Authorization: 'Bearer ' + key }, 20000)).data || []; }
 async function vercelModels(cfg) {
     const c = cache.vc; if (c.v && now() - c.t < 3600) return c.v;
     const have = Object.fromEntries((await oaiModels(VERCEL_URL, cfg.vercel_api_key)).map(m => [m.id, m]));
+    if (unlocked(cfg, 'vercel')) { const all = Object.values(have).filter(m => m.id && [undefined, 'language', 'chat'].includes(m.type)).map(m => ({ id: m.id, name: m.name || m.id, ctx: m.context_window || 128000, unlocked: true })); c.t = now(); c.v = all; return all; }
     const out = D.VERCEL_MODELS.filter(([id]) => have[id]).map(([id, name]) => ({ id, name, ctx: have[id].context_window || 128000 })); c.t = now(); c.v = out; return out;
 }
 async function llm7Models(cfg) {
     const c = cache.l7; if (c.v && now() - c.t < 3600) return c.v; const out = [];
     for (const m of await oaiModels(LLM7_URL, cfg.llm7_api_key)) {
         const mo = m.modalities || {};
-        if (m.usage_based_only !== false || JSON.stringify(mo.output) !== '["text"]' || /whisper|Voxtral/.test(m.id || '')) continue;
+        if (!unlocked(cfg, 'llm7') && (m.usage_based_only !== false || JSON.stringify(mo.output) !== '["text"]' || /whisper|Voxtral/.test(m.id || ''))) continue;
         out.push({ id: m.id, ctx: m.context_window || 32768, tools: !!m.tools_calling, vision: (mo.input || []).includes('image') });
     }
     out.sort((a, b) => a.id < b.id ? -1 : 1); c.t = now(); c.v = out; return out;
@@ -208,9 +213,10 @@ async function llm7Models(cfg) {
 async function tomdacatModels(cfg) {
     const c = cache.tdc; if (c.v && now() - c.t < 1800) return c.v;
     const data = Object.fromEntries(((await getJson(TDC_URL + '/api/models', { Authorization: 'Bearer ' + cfg.tomdacat_api_key }, 20000, 'O tomdacat')).data || []).filter(m => m.id).map(m => [m.id, m])); const out = [];
-    for (const [id, name, tools, warn] of D.TDC_MODELS) {
+    const tudo = unlocked(cfg, 'tomdacat');
+    for (const [id, name, tools, warn] of tudo ? Object.keys(data).sort().map(i => [i, i, false, 'Lista destravada: este modelo pode cobrar do seu saldo ou nem funcionar no seu plano.']) : D.TDC_MODELS) {
         const m = data[id]; if (!m) continue; const pr = m.pricing || {}, cin = pr.credits_per_million_input || 0, cout = pr.credits_per_million_output || 0;
-        if (pr.paid_only || Math.max(cin, cout) > D.TDC_MAX_CR) continue; out.push({ id, name, tools, warn, cr_in: cin, cr_out: cout });
+        if (!tudo && (pr.paid_only || Math.max(cin, cout) > D.TDC_MAX_CR)) continue; out.push({ id, name, tools, warn, cr_in: cin, cr_out: cout });
     }
     c.t = now(); c.v = out; return out;
 }
@@ -234,6 +240,7 @@ async function extraRaw(p, cfg) {
     const c = cache[p] || (cache[p] = { t: 0, v: null }); if (c.v && now() - c.t < 3600) return c.v;
     const list = [];
     for (const m of await oaiModels(XBASE[p], cfg[XFIELD[p]])) {
+        if (m.id && unlocked(cfg, lockName(p))) { list.push({ id: String(m.id), name: m.name || m.display_name || String(m.id), ctx: m.context_window || m.max_context_tokens || m.context_length || 128000, vision: false, unlocked: true }); continue; }
         if (/mythomax|celeris|isign|lfm/i.test(String(m.id || ''))) continue;
         const id = String(m.id || ''); if (!id) continue;
         const kind = XKIND[p] || 'openai';
@@ -768,13 +775,14 @@ const ROUTES = {
     },
     'GET /api/config_status': async () => {
         const c = await loadConfig();
-        return json({ pol_show_paid: !!c.pol_show_paid, pol_prompt_cache: c.pol_prompt_cache !== false, feedback_url: c.feedback_url || '', groq_key_saved: !!c.groq_api_key, openrouter_key_saved: !!c.openrouter_api_key, cloudflare_saved: false, pollinations_saved: !!c.pollinations_api_key, tomdacat_saved: !!c.tomdacat_api_key, vercel_saved: !!c.vercel_api_key, llm7_saved: !!c.llm7_api_key, x_saved: Object.fromEntries(Object.entries(XPROV).map(([p, v]) => [p, !!c[v[0]]])), aichixia_saved: !!c.aichixia_api_key, aihubmix_saved: !!c.aihubmix_api_key, literouter_saved: !!c.literouter_api_key,
+        return json({ unlock: c.unlock || [], pol_show_paid: !!c.pol_show_paid, pol_prompt_cache: c.pol_prompt_cache !== false, feedback_url: c.feedback_url || '', groq_key_saved: !!c.groq_api_key, openrouter_key_saved: !!c.openrouter_api_key, cloudflare_saved: false, pollinations_saved: !!c.pollinations_api_key, tomdacat_saved: !!c.tomdacat_api_key, vercel_saved: !!c.vercel_api_key, llm7_saved: !!c.llm7_api_key, x_saved: Object.fromEntries(Object.entries(XPROV).map(([p, v]) => [p, !!c[v[0]]])), aichixia_saved: !!c.aichixia_api_key, aihubmix_saved: !!c.aihubmix_api_key, literouter_saved: !!c.literouter_api_key,
             exa_key_saved: !!c.exa_api_key, search_provider: c.search_provider, exa_type: c.exa_type, search_results: c.search_results, search_daily_limit: c.search_daily_limit, exa_today: 0, auto_allow: false, workdir: '', default_workdir: '', ollama_url: c.ollama_url || '' });
     },
     'POST /api/save_config': async (u, b) => {
         const c = Object.assign({}, await loadConfig()); b = b || {};
         for (const k of SECRET_KEYS) if (k in b) c[k] = String(b[k]).trim();
         if ('pol_show_paid' in b) c.pol_show_paid = !!b.pol_show_paid;
+        if (Array.isArray(b.unlock)) c.unlock = b.unlock.filter(x => typeof x === 'string').slice(0, 40);
         if ('pol_prompt_cache' in b) c.pol_prompt_cache = !!b.pol_prompt_cache;
         for (const k of ['search_provider', 'exa_type', 'search_results', 'search_daily_limit', 'ollama_url']) if (k in b) c[k] = k === 'ollama_url' ? String(b[k]).trim() : b[k];
         await saveConfig(c); Object.keys(cache).forEach(k => { if (cache[k].v !== undefined) cache[k].v = null; }); cache.pol.cat = null; return json({ ok: true });
@@ -873,7 +881,7 @@ const ROUTES = {
         const cfg = await loadConfig(), out = {}, health = await kv.rawGet('health', {}), follow = await kv.rawGet('follow', {});
         for (const p of Object.keys(XPROV)) {
             if (!cfg[XFIELD[p]]) { out[p] = { saved: false, models: [] }; continue; }
-            try { let list = await extraRaw(p, cfg); if (p === 'ft') list = list.filter(m => !followHidden(follow, m.id)); out[p] = { saved: true, models: SHOW_ALL.has(p) ? list : list.filter(m => !health[p + ':' + m.id] || health[p + ':' + m.id].ok !== false) }; }
+            try { let list = await extraRaw(p, cfg); if (p === 'ft') list = list.filter(m => !followHidden(follow, m.id)); out[p] = { saved: true, models: SHOW_ALL.has(p) || unlocked(cfg, lockName(p)) ? list : list.filter(m => !health[p + ':' + m.id] || health[p + ':' + m.id].ok !== false) }; }
             catch (e) { out[p] = { saved: true, models: [], error: String(e.message || e).slice(0, 200) }; }
         }
         return json(out);

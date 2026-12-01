@@ -1,4 +1,4 @@
-"""Contas de amigos (modo /share): cadastro so com nome de usuario, limites, avisos e liga/desliga pelo /dashboard.
+"""Contas de amigos (modo /share): cadastro com nome e senha (a senha fica em lumeauth.py), limites, avisos e liga/desliga pelo /dashboard.
 
 Tudo fica em guests.json (contas e configuracoes) e guest_data/<id>/ (conversas e memorias de cada amigo).
 Este modulo so cuida das regras; o servidor HTTP (app.py) chama as funcoes daqui."""
@@ -124,6 +124,17 @@ class Guests:
         with self.lock:
             uid = self._tok.get(tok or "")
             if uid and tok in self.data["users"][uid]["tokens"]: del self.data["users"][uid]["tokens"][tok]; self._reindex(); self.save()
+
+    def new_session(self, uid, ip, ua=""):
+        with self.lock:
+            tok = self._new_token(uid, ip, ua); self.save(); return tok
+
+    def keep_token(self, uid, tok):
+        """Desconecta todos os aparelhos deste amigo, menos o do token dado."""
+        with self.lock:
+            u = self.data["users"].get(uid)
+            if not u: return
+            u["tokens"] = {t: v for t, v in u.get("tokens", {}).items() if t == tok}; self._reindex(); self.save()
 
     def delete(self, uid):
         with self.lock:

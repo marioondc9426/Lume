@@ -135,7 +135,14 @@
   async function api(path, body) {
     const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (r.status === 401 || r.status === 403) { showLogin(); throw new Error('auth'); }
+    if (r.status === 423) { await unlock(); throw new Error('locked'); }
     return r.json();
+  }
+  let unlocking = false;
+  async function unlock() {   // a conta do PC tem senha: pede aqui tambem
+    if (unlocking) return; unlocking = true; clearInterval(timer); timer = null;
+    const dlg = $('dlg'); dlg.innerHTML = '<form method="dialog"><p>A conta aberta no PC tem senha.</p><input type="password" id="apw" autocomplete="current-password" placeholder="Senha da conta"><p id="apwErr"></p><button value="ok">Entrar</button></form>'; dlg.showModal();
+    dlg.querySelector('form').onsubmit = async e => { e.preventDefault(); const r = await fetch('/api/conta/entrar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('apw').value }) }); if (r.ok) { dlg.close(); unlocking = false; start(); return; } const d = await r.json().catch(() => ({})); $('apwErr').textContent = (d.message || 'Senha incorreta.') + (d.wait ? ' (' + d.wait + ' s)' : ''); };
   }
   async function post(path, body) { try { data = await api(path, body); render(); } catch (e) {} }
   function showLogin() { $('app').hidden = true; $('login').hidden = false; clearInterval(timer); timer = null; }
@@ -172,7 +179,7 @@
         <td>${models}</td><td>${featChips(u)}</td><td>${ago(u.last)}</td>
         <td><div class="actions">
           ${u.enabled ? `<button class="warn" onclick="shutUser('${u.id}', true)">Desligar…</button><button class="danger" onclick="act('${u.id}','disable')">Agora</button>` : `<button class="ok" onclick="act('${u.id}','enable')">Ligar</button>`}
-          <button onclick="editUser('${u.id}')">Bloqueios</button><button onclick="code('${u.id}')">Código</button><button onclick="kick('${u.id}')">Sair dos aparelhos</button><button class="danger" onclick="del('${u.id}','${esc(u.name)}')">Excluir</button>
+          <button onclick="editUser('${u.id}')">Bloqueios</button><button onclick="code('${u.id}')">Código</button><button onclick="resetPw('${u.id}')">Zerar senha</button><button onclick="kick('${u.id}')">Sair dos aparelhos</button><button class="danger" onclick="del('${u.id}','${esc(u.name)}')">Excluir</button>
         </div></td></tr>`;
     }).join('');
     const s = data.settings, set = (id, v) => { const el = $(id); if (el !== document.activeElement) { if (el.type === 'checkbox') el.checked = !!v; else el.value = v; } };
@@ -197,6 +204,7 @@
     const msg = prompt('Mensagem para o amigo (opcional):', '') || '';
     act(id, 'disable', { seconds: +secs || 0, message: msg });
   }
+  async function resetPw(id) { if (!confirm('Zerar a senha deste amigo? Ele é desconectado e entra com o código que aparecer.')) return; try { const d = await api('/api/admin/user', { id, action: 'reset_password' }); alert(`Senha zerada. Código de acesso: ${d.code}\n\nValido por 10 minutos. Depois de entrar, o amigo cria uma senha nova em "Sua conta".`); refresh(); } catch (e) {} }
   async function code(id) { try { const d = await api('/api/admin/user', { id, action: 'code' }); alert(`Código de acesso: ${d.code}\n\nValido por 10 minutos. O amigo abre /share, toca em "Já tenho conta", digita o nome de usuário dele e este código.`); } catch (e) {} }
   function kick(id) { if (confirm('Desconectar todos os aparelhos deste amigo? Ele precisará de um código para entrar de novo.')) act(id, 'kick'); }
   function del(id, name) { if (confirm(`Excluir a conta "${name}"? As conversas dele continuam na pasta guest_data.`)) act(id, 'delete'); }

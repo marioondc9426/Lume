@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(ROOT, "build")
 DIST = os.path.join(ROOT, "dist")
-DATA = ["index.html", "share.html", "dashboard.html", "feedback.html", "quick.html", "pet.html", "browser-extension", "CHANGELOG.md", "CHANGELOG-EN.md", "icons", "fonts", "libs"] + (["sounds"] if os.path.isdir(os.path.join(ROOT, "sounds")) else [])
+DATA = ["index.html", "share.html", "dashboard.html", "feedback.html", "quick.html", "browser-extension", "CHANGELOG.md", "CHANGELOG-EN.md", "icons", "fonts", "libs"] + (["sounds"] if os.path.isdir(os.path.join(ROOT, "sounds")) else [])
 
 
 def main():
@@ -20,7 +20,7 @@ def main():
     os.makedirs(BUILD, exist_ok=True)
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--name", name,
            "--distpath", DIST, "--workpath", os.path.join(BUILD, "work"), "--specpath", BUILD,
-           "--collect-all", "webview", "--hidden-import", "webview.platforms.qt", "--hidden-import", "qtpy", "--hidden-import", "tls", "--hidden-import", "guests",
+           "--collect-all", "webview", "--hidden-import", "webview.platforms.qt", "--hidden-import", "qtpy", "--hidden-import", "tls", "--hidden-import", "guests", "--hidden-import", "lumeauth", "--hidden-import", "lumeopencode", "--hidden-import", "lume_ssh", "--hidden-import", "lume_cli_tools", "--hidden-import", "lumevm", "--hidden-import", "lumesandbox", "--hidden-import", "lumedecide", "--hidden-import", "lumesnap",
            "--exclude-module", "tkinter", "--exclude-module", "matplotlib", "--exclude-module", "numpy"]
     for item in DATA:
         src = os.path.join(ROOT, item)

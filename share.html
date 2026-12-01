@@ -32,8 +32,15 @@
 </head>
 <body>
 <div class="card">
+  <div id="saved" hidden>
+    <h1>Guarde este código</h1>
+    <p class="sub">É o único jeito de entrar se você esquecer a senha. Ele aparece só agora e vale uma vez.</p>
+    <p id="newCode" style="font:600 1.1rem ui-monospace,Consolas,monospace;text-align:center;user-select:all;word-break:break-all"></p>
+    <button type="button" onclick="location.href='/'">Já guardei, abrir o chat</button>
+  </div>
+  <div id="main">
   <div class="logo"><img src="/apple-touch-icon.png" alt=""><h1 id="title">Entrar</h1></div>
-  <p class="sub" id="sub">Escolha um nome de usuário para usar o chat. Não precisa de senha.</p>
+  <p class="sub" id="sub">Escolha um nome de usuário e uma senha para usar o chat.</p>
 
   <div id="closed" hidden><div class="msg" id="closedMsg">Os cadastros estão fechados no momento.</div></div>
   <div id="already" hidden>
@@ -44,10 +51,23 @@
   <div id="form">
     <div class="tabs">
       <button id="tabNew" class="on" type="button" onclick="mode('new')">Criar conta</button>
-      <button id="tabCode" type="button" onclick="mode('code')">Já tenho conta</button>
+      <button id="tabIn" type="button" onclick="mode('in')">Entrar</button>
+      <button id="tabCode" type="button" onclick="mode('code')">Código</button>
     </div>
     <label for="name">Nome de usuário</label>
     <input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="ex.: ana_01">
+    <div id="recBox" hidden>
+      <label for="rec">Código de recuperação</label>
+      <input id="rec" autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
+    </div>
+    <div id="pwBox">
+      <label for="pw" id="pwLabel">Senha (mais de 6 caracteres)</label>
+      <input id="pw" type="password" autocomplete="new-password">
+    </div>
+    <div id="pw2Box">
+      <label for="pw2">Repita a senha</label>
+      <input id="pw2" type="password" autocomplete="new-password">
+    </div>
     <div id="inviteBox" hidden>
       <label for="invite">Código de convite</label>
       <input id="invite" autocomplete="off" placeholder="peça para quem te convidou">
@@ -57,37 +77,48 @@
       <input id="code" autocomplete="off" autocapitalize="characters" maxlength="6" placeholder="ABC123">
     </div>
     <button id="go" type="button" onclick="submit()">Entrar</button>
+    <button id="forgot" type="button" onclick="mode('rec')" hidden style="background:none;color:var(--muted);text-decoration:underline;font-weight:400;font-size:.85rem">Esqueci minha senha</button>
     <div class="msg" id="msg"></div>
-    <div class="hint" id="hint">De 3 a 20 letras, números, ponto, hífen ou _. Suas conversas ficam salvas nesta conta, só você vê. O dono do servidor pode acompanhar quanto você usa.</div>
+    <div class="hint" id="hint">De 3 a 20 letras, números, ponto, hífen ou _. Suas conversas ficam salvas nesta conta, no PC do dono do servidor. O dono do servidor pode acompanhar quanto você usa.</div>
+  </div>
   </div>
 </div>
 <script>
   let kind = 'new', st = {};
   const $ = id => document.getElementById(id);
   function mode(k) {
-    kind = k; $('tabNew').classList.toggle('on', k === 'new'); $('tabCode').classList.toggle('on', k === 'code');
-    $('codeBox').hidden = k !== 'code'; $('inviteBox').hidden = !(k === 'new' && st.invite_required);
-    $('go').textContent = k === 'new' ? 'Criar conta e entrar' : 'Entrar com o código'; $('msg').textContent = '';
+    kind = k; $('tabNew').classList.toggle('on', k === 'new'); $('tabIn').classList.toggle('on', k === 'in' || k === 'rec'); $('tabCode').classList.toggle('on', k === 'code');
+    $('codeBox').hidden = k !== 'code'; $('recBox').hidden = k !== 'rec'; $('inviteBox').hidden = !(k === 'new' && st.invite_required);
+    $('pwBox').hidden = k === 'code'; $('pw2Box').hidden = !(k === 'new' || k === 'rec'); $('forgot').hidden = k !== 'in';
+    $('pwLabel').textContent = k === 'in' ? 'Senha' : k === 'rec' ? 'Senha nova (mais de 6 caracteres)' : 'Senha (mais de 6 caracteres)';
+    $('pw').autocomplete = k === 'in' ? 'current-password' : 'new-password'; $('pw').value = $('pw2').value = '';
+    $('go').textContent = { new: 'Criar conta e entrar', in: 'Entrar', code: 'Entrar com o código', rec: 'Trocar a senha e entrar' }[k]; $('msg').textContent = '';
   }
   async function init() {
     try { st = await (await fetch('/api/auth/status')).json(); } catch (e) { $('msg').textContent = 'Não consegui falar com o servidor.'; return; }
     if (st.app_name) { document.title = st.app_name; $('title').textContent = st.app_name; }
     if (st.role === 'guest') { $('form').hidden = true; $('already').hidden = false; $('sub').hidden = true; return; }
     if (!st.share_open) $('tabNew').hidden = true;
-    if (!st.share_open) { mode('code'); }
-    else mode('new');
+    mode(st.share_open ? 'new' : 'in');
     $('hint').hidden = false;
   }
   async function submit() {
+    if ($('go').disabled || !$('saved').hidden) return;
     const name = $('name').value.trim(); if (!name) { $('msg').textContent = 'Digite um nome de usuário.'; return; }
-    $('go').disabled = true; $('msg').className = 'msg'; $('msg').textContent = '';
-    const url = kind === 'new' ? '/api/guest/register' : '/api/guest/code';
-    const body = kind === 'new' ? { name, invite: $('invite').value } : { name, code: $('code').value };
+    $('msg').className = 'msg';
+    if (kind === 'new' || kind === 'rec') {
+      if ([...$('pw').value.normalize('NFKC')].length < 7) { $('msg').textContent = 'A senha precisa ter mais de 6 caracteres.'; return; }
+      if ($('pw').value !== $('pw2').value) { $('msg').textContent = 'As duas senhas não são iguais.'; return; }
+    }
+    $('go').disabled = true; $('msg').textContent = '';
+    const url = { new: '/api/guest/register', in: '/api/guest/entrar', code: '/api/guest/code', rec: '/api/guest/recuperar' }[kind];
+    const body = { new: { name, password: $('pw').value, invite: $('invite').value }, in: { name, password: $('pw').value }, code: { name, code: $('code').value }, rec: { name, code: $('rec').value, password: $('pw').value } }[kind];
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const d = await r.json().catch(() => ({}));
+      if (r.ok && (kind === 'new' || kind === 'rec')) { $('newCode').textContent = d.code; $('main').hidden = true; $('saved').hidden = false; return; }
       if (r.ok) { $('msg').className = 'msg ok'; $('msg').textContent = 'Pronto! Abrindo...'; setTimeout(() => location.href = '/', 400); return; }
-      $('msg').textContent = d.message || 'Não foi possível entrar.';
+      $('msg').textContent = (d.message || 'Não foi possível entrar.') + (d.wait ? ' (' + d.wait + ' s)' : '');
     } catch (e) { $('msg').textContent = 'Não consegui falar com o servidor.'; }
     $('go').disabled = false;
   }

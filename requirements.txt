@@ -3,3 +3,5 @@ groq
 pypdf
 cryptography
 pystray
+exa-py
+textual

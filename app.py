@@ -41,6 +41,9 @@ import zlib
 import plistlib
 import functools
 SERVER_ONLY = "--server" in sys.argv or bool(os.environ.get("LUME_SERVER"))   # sem janela: so o servidor web e as contas (para um PC ligado 24 h)
+if __name__ == "__main__" and not SERVER_ONLY:
+    import lume_ssh
+    if lume_ssh.por_ssh(): lume_ssh.continuar()   # por SSH nao ha janela: segue no terminal
 try: import webview
 except ImportError:
     if not SERVER_ONLY: raise
@@ -92,6 +95,12 @@ CERTS_DIR = os.path.join(BASE_DIR, "certs")
 HTTPS_PORT = int(os.environ.get("LUME_HTTPS_PORT") or 8443)
 APP_NAME = "Lume"
 import guests as guests_mod   # contas de amigos (/share) e painel (/dashboard)
+import lumeauth   # senhas das contas
+import lumeopencode   # continuar sessoes do OpenCode
+import lumevm   # maquinas virtuais
+import lumesandbox   # sandboxes da Pollinations
+import lumedecide   # decisoes com o D3
+import lumesnap   # encaixe de janelas do Windows
 # Provedores compativeis com a API da OpenAI que o Lume usa so com os modelos gratis: prefixo -> (campo da chave, endereco, nome, segundos entre testes de saude)
 AC_URL = "https://www.aichixia.xyz/api/v1"; AH_URL = "https://aihubmix.com/v1"; LR_URL = "https://api.literouter.com/v1"; PX_URL = "https://api.paxsenix.org/v1"; VD_URL = "https://api.voidai.app/v1"; TK_URL = "https://api.tokenreply.com/v1"
 def _load_provider_registry():
@@ -126,13 +135,15 @@ def _find_owner_name():
 OWNER_NAME = _find_owner_name()
 guests = guests_mod.Guests(os.path.join(BASE_DIR, "guests.json"), ACCOUNTS_DIR, os.path.join(BASE_DIR, "guest_data"))
 guests.reserved = {OWNER_NAME.lower()}   # um amigo nao pode cadastrar o nome do dono
+VMS = lumevm.VMs(BASE_DIR)
+AUTH = lumeauth.Auth(os.path.join(BASE_DIR, "accounts_auth.json"))   # fora das pastas das contas: nunca entra numa exportacao
 stop_events = {}        # id do amigo -> Event (parar so a geracao dele)
 guest_active = {}       # id do amigo -> geracoes em andamento
 guest_recent = {}       # id do amigo -> horarios das ultimas respostas (limite por minuto)
 guest_lock = threading.Lock()
 login_recent_fails = []  # horarios das senhas erradas de qualquer IP (trava global contra tentativas pela internet)
 # Versao: "1.2" = versao nova com novidades (o numero depois do ponto sobe); "1.2.01", "1.2.02"... = correcoes (patches) dessa versao.
-VERSION = "4.1"
+VERSION = "5.0"
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")     # chaves de API, pasta de trabalho, uso
 def _owner_dir():
     """accounts/<dono>/: conversas e preferencias do dono. Na primeira vez COPIA (nao move) os history.json/state.json antigos da pasta do app."""
@@ -152,6 +163,7 @@ HISTORY_FILE = os.path.join(OWNER_DIR, "history.json")  # chats do dono
 PANEL_MODELS_FILE = os.path.join(OWNER_DIR, "panel_models.json")   # lista de modelos que a interface mostra (o painel lateral da extensao usa)
 STATE_FILE = os.path.join(OWNER_DIR, "state.json")      # preferencias da interface + memorias do dono
 STATS_FILE = os.path.join(BASE_DIR, "stats.json")       # uso: tokens/s por modelo, gasto do Exa
+if lumemcp: lumemcp.oauth.TOKENS_FILE = os.path.join(BASE_DIR, "mcp_tokens.json")   # logins dos servidores MCP
 UNDO_DIR = os.path.join(BASE_DIR, "undo")               # copias dos arquivos que a IA sobrescreveu (botao Desfazer)
 MAX_BODY_BYTES = 60 * 1024 * 1024   # tamanho maximo de uma requisicao (anexos)
 MAX_FILE_CHARS = 60000              # texto maximo extraido de um arquivo anexado
@@ -259,7 +271,7 @@ def log(tag, msg, color=COLOR_RESET):
 # Manda SO as linhas de uma lista fixa de etiquetas do terminal (inicio, servidor, modelos, GPU, tunel, atualizacao...), nunca conversas, pedidos do usuario nem comandos; chaves (padroes de chave e tokens longos),
 # e-mails, IPs e o nome de usuario do Windows sao trocados antes de sair. Vai para feedback_url/api/logs (o mesmo servidor do lume-feedback), em lotes a cada ~10 s.
 _LS = {"on": False, "t": 0.0, "q": [], "busy": False, "thread": None}
-_LS_TAGS = {"INICIO", "SERVIDOR", "OLLAMA", "GPU", "MODELO", "ATUALIZACAO", "UPDATE", "SAUDE", "SAIDA", "TUNEL", "HTTPS", "CLOUDFLARE", "BANDEJA", "IPHONE", "RAPIDO", "PET", "JANELA", "ICONE", "TEMA", "STATS", "HTTP", "SEGURANCA", "ROUTER", "STOP", "HISTORICO", "WEB"}
+_LS_TAGS = {"INICIO", "SERVIDOR", "OLLAMA", "GPU", "MODELO", "ATUALIZACAO", "UPDATE", "SAUDE", "SAIDA", "TUNEL", "HTTPS", "CLOUDFLARE", "BANDEJA", "IPHONE", "RAPIDO", "JANELA", "ICONE", "TEMA", "STATS", "HTTP", "SEGURANCA", "ROUTER", "STOP", "HISTORICO", "WEB"}
 _LS_RED = [(re.compile(r"(?i)(bearer\s+)[\w\-.~+/=]+"), r"\1***"), (re.compile(r"(?i)\b(?:sk|pk|gsk|pol|or|hf|ghp|xai)[-_][\w\-]{10,}"), "***"), (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "<email>"),
            (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"), "<ip>"), (re.compile(r"(?i)([A-Za-z]:[\\/]Users[\\/])[^\\/\s]+"), r"\1<user>"), (re.compile(r"[A-Za-z0-9_\-]{32,}"), "***")]
 def _ls_clean(msg):
@@ -512,9 +524,6 @@ def load_config():
     cfg.setdefault("cloudflare_account_id", "")
     cfg.setdefault("quick_style", "mica")         # fundo da caixinha: solid | mica | aero | acrylic
     cfg.setdefault("quick_hotkey", True)         # Alt+Espaco abre a caixinha rapida (janela flutuante)
-    cfg.setdefault("pet_desktop", False)         # o mascote na area de trabalho (da para jogar; quica nas bordas da tela como uma gelatina)
-    cfg.setdefault("pet_size", 200)              # tamanho do pet em % (100% = 80 px)
-    cfg.setdefault("pet_snap", True)             # grudar na borda da tela quando soltar perto dela
     cfg.setdefault("quick_sel_hotkey", True)     # Ctrl+Alt+Espaco: abre a caixinha com o texto selecionado no app da frente (explicar, traduzir, resumir, corrigir)
     cfg.setdefault("pol_prompt_cache", True)     # dicas de cache de prompt nos modelos do Pollinations que anunciam cache
     cfg.setdefault("log_share", False)           # enviar logs de diagnostico ao servidor do dono (feedback_url); desligado de fabrica
@@ -575,7 +584,7 @@ def save_state(data): _write_json(STATE_FILE, data)
 ACTIVE_ACCOUNT = ""   # "" = a conta do dono
 
 def safe_account_name(raw):
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', str(raw or "")).strip(" .")[:40]
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', str(raw or "")).strip(" .")[:40].strip(" .")
     if not name or name.upper() in ("CON", "PRN", "AUX", "NUL") or re.fullmatch(r"(COM|LPT)\d", name.upper()): return ""
     return name
 
@@ -589,10 +598,84 @@ def list_accounts():
     except OSError: pass
     return out
 
+POL_NEWS_URL = "https://raw.githubusercontent.com/pollinations/pollinations/refs/heads/news/operations/social/news/data/index.json"
+_pol_news = {"t": 0, "v": {}}
+
+def pick_news(data):
+    """A noticia diaria mais recente do indice publico: {date, title, text, url} (url so se for https)."""
+    items = [x for x in (data.get("daily") if isinstance(data, dict) else None) or [] if isinstance(x, dict) and x.get("title")]
+    if not items: return {}
+    x = max(items, key=lambda i: str(i.get("date") or ""))
+    text = str(x.get("text") or ""); link = re.search(r"\[[^\]]*\]\((https://[^)\s]+)\)", text)
+    text = re.sub(r"\s*\[[^\]]*\]\([^)]*\)\.?\s*$", "", text); text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    return {"date": str(x.get("date") or "")[:10], "title": str(x["title"])[:120], "text": text[:300], "url": link.group(1)[:300] if link else "https://enter.pollinations.ai/news"}
+
+def pol_news():
+    """Cache de 30 min (e de 5 min depois de uma falha)."""
+    if time.time() - _pol_news["t"] < 1800: return _pol_news["v"]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(POL_NEWS_URL, headers={"User-Agent": "lume-app"}), timeout=15) as r: _pol_news.update(t=time.time(), v=pick_news(json.loads(r.read(4_000_000))))
+    except Exception: _pol_news["t"] = time.time() - 1500
+    return _pol_news["v"]
+
+_pol_login = {}   # login por codigo em andamento (o device_code nunca vai para a tela)
+
+def _pol_device(path, body):
+    req = urllib.request.Request("https://enter.pollinations.ai/api/device/" + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "User-Agent": "lume-app"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r: return json.load(r)
+    except urllib.error.HTTPError as e:
+        try: return json.loads(e.read(1000))
+        except ValueError: raise ValueError(f"Pollinations respondeu {e.code}.")
+
+def pol_login_start():
+    """Pede um codigo: voce autoriza no site deles (e la escolhe limite e validade)."""
+    d = _pol_device("code", {"scope": "usage machines"})
+    url = str(d.get("verification_uri_complete") or d.get("verification_uri") or "")
+    if not d.get("device_code") or not url.startswith("https://enter.pollinations.ai/"): raise ValueError("O Pollinations nao devolveu um codigo de login.")
+    _pol_login.clear(); _pol_login.update(code=d["device_code"], until=time.time() + int(d.get("expires_in") or 600))
+    return {"url": url, "user_code": str(d.get("user_code") or "")[:20], "interval": max(5, int(d.get("interval") or 5))}
+
+def pol_login_poll():
+    if not _pol_login or time.time() > _pol_login["until"]: raise ValueError("O codigo venceu. Clique em Login de novo.")
+    d = _pol_device("token", {"device_code": _pol_login["code"]})
+    key = str(d.get("access_token") or "")
+    if key.startswith("sk_"):
+        cfg = load_config(); cfg["pollinations_api_key"] = key; save_config(cfg); _pol_login.clear(); _pol_status["t"] = 0; _pol_cache["t"] = 0
+        log("CONFIG", "Login com o Pollinations feito: chave salva.", COLOR_GREEN)
+        return {"ok": True}
+    if d.get("error") in ("authorization_pending", "slow_down"): return {"pending": True}
+    _pol_login.clear(); raise ValueError("Login nao autorizado: " + str(d.get("error_description") or d.get("error") or "erro")[:150])
+
+def paid_mode():
+    """Easter egg: o arquivo "paid=on.txt" ao lado do Lume. Se o texto dentro dele for "on" (ou vazio), o app vira a versao com planos."""
+    try:
+        with open(os.path.join(BASE_DIR, "paid=on.txt"), encoding="utf-8-sig", errors="replace") as f: text = f.read(40).strip().lower()
+    except OSError: return False
+    return text in ("", "on", "paid=on")
+
+def canon_account(name):
+    """O nome como esta no disco ('' = a conta do dono; None = nome que nao vale). Outra grafia da mesma pasta vira o nome verdadeiro."""
+    name = "" if (not name or name == OWNER_NAME) else safe_account_name(name)
+    if not name: return ""
+    d = os.path.join(ACCOUNTS_DIR, name)
+    if not os.path.isdir(d): return name
+    try:
+        for n in os.listdir(ACCOUNTS_DIR):
+            if os.path.samefile(os.path.join(ACCOUNTS_DIR, n), d): return "" if n == OWNER_NAME else n
+    except OSError: pass
+    return None
+
+def account_key(name=None):
+    """Chave da conta do PC no arquivo de senhas (name=None: a conta aberta agora)."""
+    n = ACTIVE_ACCOUNT if name is None else name
+    return "pc:" + (n or OWNER_NAME).lower()
+
 def use_account(name):
     """Troca as conversas e memorias que o PC usa para accounts/<nome>/ ('' = a conta do dono)."""
     global HISTORY_FILE, STATE_FILE, ACTIVE_ACCOUNT
-    name = "" if (not name or name == OWNER_NAME) else safe_account_name(name)
+    name = canon_account(name)
+    if name is None: return False
     if not name: d = OWNER_DIR
     else:
         d = os.path.join(ACCOUNTS_DIR, name); meta = os.path.join(d, "account.json")
@@ -624,6 +707,7 @@ def import_config(new, cfg):
 
 def export_accounts(all_accounts):
     names = ([""] + list_accounts()) if all_accounts else [ACTIVE_ACCOUNT]
+    names = [n for n in names if n == ACTIVE_ACCOUNT or not AUTH.has(account_key(n))]   # outra conta com senha so sai com ela aberta
     out = []
     for n in names:
         d = account_folder(n)
@@ -638,6 +722,8 @@ def import_accounts(data):
         if not isinstance(a, dict): continue
         name = "" if (a.get("owner") or str(a.get("name")) == OWNER_NAME) else safe_account_name(a.get("name"))
         if a.get("owner") is False and not name: continue
+        name = canon_account(name)
+        if name is None or (name != ACTIVE_ACCOUNT and AUTH.has(account_key(name))): continue   # conta com senha que nao esta aberta: nao mexe
         d = account_folder(name)
         meta = _read_json(os.path.join(d, "account.json"), None) if name else {"role": "owner"}
         if name and meta is not None and (meta or {}).get("role") not in ("iphone", "account"): continue   # nao mexe em conta de amigo
@@ -1095,9 +1181,7 @@ def read_url_text(url, max_chars=12000):
     key = exa_api_key()
     if key:
         try:
-            req = urllib.request.Request("https://api.exa.ai/contents", data=json.dumps({"urls": [url], "text": {"maxCharacters": max_chars}}).encode(),
-                                         headers={"x-api-key": key, "Content-Type": "application/json", "User-Agent": "thingmabobber/1.0"})
-            with urllib.request.urlopen(req, timeout=30) as r: data = json.load(r)
+            data = _exa_post("/contents", {"urls": [url], "text": {"maxCharacters": max_chars}}, key, 30)
             record_event({"type": "exa", "kind": "contents", "cost": (data.get("costDollars") or {}).get("total")})
             r0 = (data.get("results") or [None])[0]
             if r0 and (r0.get("text") or "").strip(): return r0.get("title") or url, r0["text"].strip()
@@ -1125,9 +1209,132 @@ def _search_ddg(query):
         if len(out) >= max_results(): break
     return out
 
-EXA_URL = "https://api.exa.ai/search"
+EXA_BASE = "https://api.exa.ai"
 EXA_TYPES = ("lite", "auto", "deep-lite")
 NEWS_RE = re.compile(r'\b(not[ií]cias?|news|[uú]ltimas not[ií]cias|latest news|breaking)\b', re.I)
+
+def mcp_all(cfg):
+    """Servidores MCP do dono + os do Pollinations que estao ligados."""
+    return {**(cfg.get("mcp_servers") or {}), **lumemcp.polli_configs(cfg.get("mcp_polli"), cfg.get("pollinations_api_key"))}
+
+def claude_tool(what, arquivo=None, url=None):
+    """So o dono neste PC chega aqui (LOCAL_ONLY_POST). Devolve (resposta, codigo)."""
+    pasta = get_workdir()
+    try:
+        if what in ("git", "diff"):
+            def git(*a): return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", pasta, *a], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, creationflags=0x08000000 if sys.platform == "win32" else 0)
+            if what == "diff":
+                mudados = {l[3:].strip('"'): l[:2] for l in git("status", "--porcelain").stdout.splitlines()}
+                if arquivo not in mudados: return {"error": "Arquivo sem alteracoes."}, 404   # so o que o proprio git listou
+                if mudados[arquivo] == "??": return {"diff": "(arquivo novo, ainda fora do git)"}, 200
+                return {"diff": git("diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", ":(top,literal)" + arquivo).stdout[:200000]}, 200
+            b = git("rev-parse", "--abbrev-ref", "HEAD")
+            if b.returncode: return {"branch": "", "files": []}, 200
+            return {"branch": b.stdout.strip(), "files": [[l[:2].strip(), l[3:]] for l in git("status", "--porcelain").stdout.splitlines()[:200]]}, 200
+        if what == "folder":
+            if sys.platform == "win32": os.startfile(pasta)
+            else: subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", pasta])
+        elif what == "terminal":
+            if sys.platform == "win32":
+                wt = shutil.which("wt")
+                if wt: subprocess.Popen([wt, "-d", pasta])
+                else: subprocess.Popen([shutil.which("pwsh") or "powershell"], cwd=pasta, creationflags=0x00000010)   # 0x10 = janela de console nova
+            elif sys.platform == "darwin": subprocess.Popen(["open", "-a", "Terminal", pasta])
+            else:
+                exe = next((x for x in map(shutil.which, ("konsole", "gnome-terminal", "x-terminal-emulator", "xterm")) if x), None)
+                if not exe: return {"error": "Nenhum terminal encontrado."}, 404
+                subprocess.Popen([exe], cwd=pasta)
+        elif what == "remote":
+            ligado = bool(load_config().get("remote_enabled"))
+            return {"enabled": ligado, "urls": [f"http://{ip}:{PORT}" for ip in lan_ips()] if ligado else []}, 200
+        elif what == "window":
+            if not re.match(r"https?://[^\s]+$", str(url or "")): return {"error": "Endereço inválido."}, 400
+            if not (window_api and window_api._window): return {"error": "Só na janela do app no PC."}, 400
+            webview.create_window("Lume · navegador", str(url), width=1100, height=760)   # sem js_api: a pagina nao fala com o Lume
+        elif what == "browser":
+            ff = shutil.which("firefox") or next((c for c in (os.path.join(os.environ.get(v) or "", "Mozilla Firefox", "firefox.exe") for v in ("ProgramFiles", "ProgramFiles(x86)")) if os.path.isfile(c)), None)
+            alvo = str(url) if re.match(r"https?://[^\s]+$", str(url or "")) else None
+            if ff: subprocess.Popen([ff, alvo] if alvo else [ff])
+            else:
+                import webbrowser; webbrowser.open(alvo or "https://duckduckgo.com")
+        else: return {"error": "Opcao invalida."}, 400
+        return {"ok": True}, 200
+    except (OSError, subprocess.SubprocessError) as e: return {"error": str(e)[:200]}, 500
+
+_TOAST_PS = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+$t = $x.GetElementsByTagName('text')
+$t.Item(0).AppendChild($x.CreateTextNode($env:LUME_TITULO)) > $null
+$t.Item(1).AppendChild($x.CreateTextNode($env:LUME_TEXTO)) > $null
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+def system_notify(titulo, texto):
+    """Mostra uma notificacao do Windows/Linux. O texto vai por variaveis de ambiente (nunca vira comando)."""
+    titulo = str(titulo or "Lume")[:80].replace("\x00", ""); texto = str(texto or "")[:200].replace("\x00", "")
+    try:
+        if sys.platform == "win32":   # o Windows PowerShell (5.1) e o que enxerga as notificacoes do sistema
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _TOAST_PS], env=dict(os.environ, LUME_TITULO=titulo, LUME_TEXTO=texto), capture_output=True, text=True, errors="replace", timeout=20, creationflags=0x08000000)
+        elif sys.platform.startswith("linux") and shutil.which("notify-send"):
+            r = subprocess.run(["notify-send", "--app-name=Lume", "--", titulo, texto], capture_output=True, text=True, timeout=10)
+        else: return {"error": "Sem notificacoes neste sistema."}, 501
+    except (OSError, subprocess.SubprocessError) as e: return {"error": str(e)[:200]}, 500
+    if r.returncode or (r.stderr or "").strip(): return {"error": (r.stderr or "falhou").strip()[:300]}, 500
+    return {"ok": True}, 200
+
+def browse_files(caminho=""):
+    """Lista uma pasta ou le um arquivo de texto, sempre dentro da pasta de trabalho."""
+    raiz = os.path.realpath(get_workdir()); alvo = os.path.realpath(os.path.join(raiz, str(caminho or "")))
+    try:
+        if os.path.commonpath([raiz, alvo]) != raiz: return {"error": "Fora da pasta de trabalho."}, 403
+    except ValueError: return {"error": "Fora da pasta de trabalho."}, 403
+    try:
+        if os.path.isdir(alvo):
+            with os.scandir(alvo) as it: itens = sorted(([e.name, e.is_dir()] for e in it), key=lambda x: (not x[1], x[0].lower()))
+            return {"root": raiz, "items": itens[:1000]}, 200
+        if not os.path.isfile(alvo): return {"error": "Nao existe."}, 404
+        with open(alvo, "rb") as f: dados = f.read(300001)
+        if b"\x00" in dados[:8000]: return {"text": None}, 200
+        return {"text": dados[:300000].decode("utf-8", "replace"), "cut": len(dados) > 300000}, 200
+    except OSError as e: return {"error": str(e)[:200]}, 500
+
+def run_terminal(cmd, cwd=None):
+    """Um comando do painel de terminal: roda ate o fim (120 s) e devolve a saida e a pasta onde parou."""
+    cmd = str(cmd or "").strip()
+    if not cmd: return {"error": "Comando vazio."}, 400
+    pasta = str(cwd) if cwd and os.path.isdir(str(cwd)) else get_workdir()
+    marca = "__LUME_PASTA__"
+    if sys.platform == "win32":
+        argv = [shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                f"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ErrorActionPreference='Continue'\n{cmd}\n$s=$?; Write-Output ('{marca}' + (Get-Location).Path); if(-not $s){{exit 1}}"]
+    else: argv = ["bash", "-c", f"{cmd}\n__s=$?; printf '\\n{marca}%s' \"$PWD\"; exit $__s"]
+    try: r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, cwd=pasta, stdin=subprocess.DEVNULL, creationflags=0x08000000 if sys.platform == "win32" else 0)
+    except subprocess.TimeoutExpired: return {"error": "O comando passou de 120 s e foi cancelado."}, 200
+    except OSError as e: return {"error": str(e)[:200]}, 500
+    out = (r.stdout or ""); nova = pasta
+    if marca in out: out, nova = out.rsplit(marca, 1)
+    out = (out + (r.stderr or "")).replace("\r\n", "\n")
+    out = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", out)   # cores do terminal viram lixo na tela
+    log("TERMINAL", cmd[:200], COLOR_CYAN)
+    return {"out": out[-100000:], "cwd": nova.strip(), "code": r.returncode}, 200
+
+def _exa_post(caminho, corpo, key, timeout):
+    """Pedido ao Exa pela biblioteca oficial (exa_py), se instalada; sem ela, direto pela internet. Devolve o JSON; erro HTTP vira ExaErro."""
+    try: from exa_py import Exa
+    except ImportError: Exa = None
+    if Exa:
+        try: return Exa(api_key=key, base_url=EXA_BASE, user_agent="thingmabobber/1.0", timeout=timeout).request(caminho, corpo)
+        except Exception as e:
+            m = re.search(r"\b([45]\d\d)\b", str(getattr(e, "status_code", "") or e))
+            raise ExaErro(int(m.group(1)) if m else 0, str(e)[:300])
+    req = urllib.request.Request(EXA_BASE + caminho, data=json.dumps(corpo).encode(), headers={"x-api-key": key, "Content-Type": "application/json", "User-Agent": "thingmabobber/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return json.load(r)
+    except urllib.error.HTTPError as e: raise ExaErro(e.code, e.read().decode("utf-8", "replace")[:300])
+
+class ExaErro(Exception):
+    def __init__(self, code, detalhe): super().__init__(detalhe); self.code = code
 
 def exa_api_key(cfg=None):
     return ((cfg or load_config()).get("exa_api_key") or os.environ.get("EXA_API_KEY") or "").strip()
@@ -1138,13 +1345,9 @@ def _search_exa(query, key, kind="auto"):
     body = {"query": query, "numResults": max_results(), "type": kind, "contents": {"highlights": {"maxCharacters": 800}}}
     if kind != "lite":   # o tipo "lite" aceita poucos parametros
         if NEWS_RE.search(query): body["category"] = "news"   # so noticias: rapido e traz as de hoje (forcar recrawl so atrasava 4-5 s sem mudar o resultado)
-    req = urllib.request.Request(EXA_URL, data=json.dumps(body).encode(), headers={"x-api-key": key, "Content-Type": "application/json", "User-Agent": "thingmabobber/1.0"})
     t = time.time()
-    try:
-        with urllib.request.urlopen(req, timeout=25 if kind == "deep-lite" else 15) as r: data = json.load(r)
-    except urllib.error.HTTPError as e:
-        why = {401: "chave do Exa invalida", 402: "sem creditos no Exa", 429: "limite de requisicoes do Exa"}.get(e.code, f"Exa respondeu {e.code}")
-        raise Exception(why)
+    try: data = _exa_post("/search", body, key, 25 if kind == "deep-lite" else 15)
+    except ExaErro as e: raise Exception({401: "chave do Exa invalida", 402: "sem creditos no Exa", 429: "limite de requisicoes do Exa"}.get(e.code, f"Exa respondeu {e.code}"))
     out = []
     for r in data.get("results", [])[:max_results()]:
         text = " ... ".join(h.strip() for h in (r.get("highlights") or []) if h) or r.get("summary") or r.get("text") or ""
@@ -1153,6 +1356,34 @@ def _search_exa(query, key, kind="auto"):
     cost = (data.get("costDollars") or {}).get("total")
     record_event({"type": "exa", "kind": "search", "cost": cost if isinstance(cost, (int, float)) else 0.0})
     log("WEB", f"Exa ({kind}) em {time.time() - t:.1f}s" + (f", custo US$ {cost:.4f}" if isinstance(cost, (int, float)) else ""), COLOR_GRAY)
+    return out
+
+def _exa_burn_body(query):
+    """Modo "torrar creditos": a busca mais completa e mais cara do Exa, para gastar credito que vai vencer."""
+    return {"query": query, "type": "deep-reasoning", "numResults": 100,
+            "additionalQueries": [f"{query} {x}" for x in ("latest", "explained", "analysis", "official source", "examples")],
+            "outputSchema": {"type": "text"},
+            "contents": {"text": True, "highlights": True, "summary": {"query": query}, "maxAgeHours": 0, "livecrawlTimeout": 30000,
+                         "extras": {"links": 20, "imageLinks": 10}}}
+
+def _search_exa_burn(query, key):
+    t = time.time()
+    try: data = _exa_post("/search", _exa_burn_body(query), key, 180)
+    except ExaErro as e:
+        why = {401: "chave do Exa invalida", 402: "sem creditos no Exa", 429: "limite de requisicoes do Exa"}.get(e.code) or f"Exa respondeu {e.code}: {e}"
+        log("WEB", f"Exa (torrar creditos) falhou -> {why}", COLOR_RED)
+        raise Exception(why)
+    cost = (data.get("costDollars") or {}).get("total")
+    record_event({"type": "exa", "kind": "search", "cost": cost if isinstance(cost, (int, float)) else 0.0})
+    log("WEB", f"Exa (torrar creditos) em {time.time() - t:.1f}s, {len(data.get('results', []))} resultados" + (f", custo US$ {cost:.4f}" if isinstance(cost, (int, float)) else ""), COLOR_YELLOW)
+    out = []
+    resumo = (data.get("output") or {}).get("content")
+    if resumo: out.append(("Resumo do Exa", str(resumo)[:4000], ""))
+    # o Exa entrega ate 100 paginas; a IA recebe so o teto das configuracoes, para o prompt nao explodir
+    for r in data.get("results", [])[:max_results()]:
+        text = r.get("summary") or " ... ".join(h.strip() for h in (r.get("highlights") or []) if h) or r.get("text") or ""
+        date = (r.get("publishedDate") or "")[:10]
+        out.append((r.get("title") or r.get("url", ""), (f"[{date}] " if date else "") + _clean_html(str(text))[:1500], r.get("url", "")))
     return out
 
 def _search_wikipedia(query):
@@ -1189,12 +1420,14 @@ def _search_web_results(query, guest=False, n=None):
     cfg = load_config(); key = exa_api_key(cfg); provider = cfg.get("search_provider", "auto")
     if guest: key, provider = "", "duckduckgo"   # amigos nunca gastam o Exa
     ck = ("g:" if guest else "") + re.sub(r"\s+", " ", (query or "").strip().lower()) + (f"#{max_results()}" if n else "")
-    hit = _search_cache.get(ck)
+    burn = bool(cfg.get("exa_burn")) and bool(key) and provider in ("auto", "exa")
+    hit = None if burn else _search_cache.get(ck)   # torrando creditos, toda busca vai ao Exa
     if hit and time.time() - hit[0] < SEARCH_CACHE_TTL:
         log("WEB", "Resultado reaproveitado do cache (busca repetida, sem custo).", COLOR_GRAY)
         return hit[1], hit[2] + " (cache)"
     chain = []
-    if provider in ("auto", "exa") and key:
+    if burn: chain.append(("Exa", lambda q: _search_exa_burn(q, key)))   # ignora o limite diario: a ideia e gastar
+    elif provider in ("auto", "exa") and key:
         limit = int(cfg.get("search_daily_limit", 100) or 0)
         if limit and exa_searches_today() >= limit:
             log("WEB", f"Limite diario do Exa atingido ({limit} buscas); usando DuckDuckGo hoje.", COLOR_YELLOW)
@@ -1249,6 +1482,9 @@ Ferramentas:
 - powershell {"command": "Get-Date"} : executa no PowerShell (pede permissao)
 - search_web {"query": "texto"} : pesquisa na web
 - read_url {"url": "https://..."} : le o texto de uma pagina da web (use depois de search_web para ler uma fonte)
+- update_plan {"steps": [{"title": "...", "status": "pending|in_progress|done"}]} : mostra sua lista de tarefas (trabalhos com 3 passos ou mais: chame no inicio e a cada mudanca)
+- ask_user {"questions": [{"question": "...", "options": [{"label": "...", "description": "..."}]}]} : pergunta ao usuario quando a decisao e dele (1 a 4 perguntas, 2 a 4 opcoes)
+- schedule_task {"name": "...", "instructions": "...", "repeat": "once|hourly|daily|weekly", "time": "09:00"} : cria uma tarefa agendada (pede permissao)
 Faca UMA chamada por vez; o resultado volta na proxima mensagem. Quando terminar, responda normalmente, sem ferramentas.
 """
 
@@ -1287,6 +1523,9 @@ Tools:
 - powershell {"command": "Get-Date"} : run in PowerShell (asks permission)
 - search_web {"query": "text"} : search the web
 - read_url {"url": "https://..."} : read the text of a web page (use after search_web to read a source)
+- update_plan {"steps": [{"title": "...", "status": "pending|in_progress|done"}]} : shows your task list (jobs with 3+ steps: call at the start and on every change)
+- ask_user {"questions": [{"question": "...", "options": [{"label": "...", "description": "..."}]}]} : asks the user when the decision is theirs (1 to 4 questions, 2 to 4 options)
+- schedule_task {"name": "...", "instructions": "...", "repeat": "once|hourly|daily|weekly", "time": "09:00"} : creates a scheduled task (asks permission)
 Make ONE call at a time; the result comes back in the next message. When you are done, answer normally, without tools.
 """
 
@@ -1308,11 +1547,13 @@ def describe_tool(name, args):
         d = lumemcp.find_tool(name) if lumemcp else None
         if d and d.get("kind") == "browser": return f"Navegador: {d['tool']} {json.dumps(args, ensure_ascii=False)[:300]}"
         return f"Ferramenta MCP \"{d['tool'] if d else name}\" do servidor \"{d['server'] if d else '?'}\" com: {json.dumps(args, ensure_ascii=False)[:300]}"
+    if name.startswith("sandbox_"): return f"Sandbox {str(args.get('sandbox_id', ''))[:80]} ({name[8:]}): {str(args.get('command') or args.get('path') or '')[:600]}"
+    if name == "schedule_task": return f"Criar tarefa agendada \"{str(args.get('name', ''))[:80]}\" ({args.get('repeat', 'once')} {args.get('time') or args.get('at') or ''}): {str(args.get('instructions', ''))[:600]}"
     if name == "edit_file": return f"Editar arquivo: {args.get('path', '')} (trocar {len(str(args.get('old', '')))} por {len(str(args.get('new', '')))} caracteres)"
     return f"{name} {args}"
 
 def needs_permission(name):
-    return name in ("cmd", "powershell", "write_file", "edit_file") or name in COMPUTER_TOOLS or str(name).startswith("mcp__")
+    return name in ("cmd", "powershell", "write_file", "edit_file", "schedule_task", "sandbox_run", "sandbox_read", "sandbox_write") or name in COMPUTER_TOOLS or str(name).startswith("mcp__")
 
 # ---- "permitir sozinho": com o botao ligado, comandos comuns rodam sem perguntar, mas estes NUNCA rodam (nem perguntando)
 _ROOTS = r"(?:[a-z]:[\\/]?(?:\*|\s|$|[\"'])|%(?:systemroot|windir|systemdrive|programfiles|userprofile|appdata|homepath)%|[a-z]:[\\/](?:windows|program files|program files \(x86\)|programdata|users)(?:[\\/]?\s|[\\/]?$|[\\/]?[\"'])|[a-z]:[\\/]users[\\/][^\\/\s\"']+[\\/]?(?:\s|$|[\"'])|~[\\/]?(?:\s|$)|(?:^|[\s\x22'])/(?:\s|$)|\$env:(?:systemroot|windir|userprofile|appdata|programfiles))"
@@ -1355,6 +1596,13 @@ def dangerous_reason(name, args):
         if _DELETE_RE.search(part) and _RECURSIVE_RE.search(part) and _ROOTS_RE.search(part): return "apagar uma pasta inteira do sistema ou do seu usuario"
     return None
 
+# No Linux o shell da IA e completo: no modo "permitir sozinho", o que apaga, mexe em permissoes, servicos ou usa privilegio SEMPRE abre o pedido de permissao
+_LINUX_PERGUNTA_RE = re.compile(r"(?:^|[\s;&|(`$/\\])(?:rm|rmdir|unlink|shred|truncate|mv|dd|chmod|chown|chattr|sudo|su|doas|pkexec|kill|pkill|killall|systemctl|service|reboot|shutdown|poweroff|halt|init|mount|umount|crontab|userdel|usermod|passwd|iptables|nft|ufw|apt|apt-get|dpkg|dnf|pacman|snap|flatpak|eval|source|bash|sh|zsh|python3?|perl|ruby|node|xargs)(?=$|[\s;&|)`'\"<>])|-delete\b|-exec\b|\bgit\s+(?:clean|reset|checkout|restore|push)\b|\b(?:curl|wget)\b[^\n]*\|\s*\w|(?<![0-9&>])>(?!>|&|\s*/dev/null)")
+
+def pergunta_mesmo_no_automatico(name, args, plataforma=None):
+    if name not in ("cmd", "powershell") or not (plataforma or sys.platform).startswith("linux"): return False
+    return bool(_LINUX_PERGUNTA_RE.search(str(args.get("command", ""))))
+
 def truncate(text):
     text = str(text)
     if len(text) > MAX_TOOL_OUTPUT:
@@ -1365,6 +1613,8 @@ def execute_tool(tool_name, tool_args, workdir, lang="pt"):
     L = lambda pt, en: en if lang == "en" else pt
     def full(p): return p if os.path.isabs(p) else os.path.join(workdir, p)
     try:
+        if tool_name == "update_plan":
+            return L("Lista de tarefas mostrada ao usuario.", "Task list shown to the user.")
         if tool_name == "list_files":
             return truncate("\n".join(os.listdir(full(tool_args.get("path", ".")))) or L("(pasta vazia)", "(empty folder)"))
         if tool_name == "read_file":
@@ -1660,7 +1910,7 @@ Tools:
 """ + COMPUTER_PROMPT_EN + """Make ONE call at a time; the result comes back in the next message. When you are done, answer normally, without tools.
 """
 
-TOOL_NAMES = ("list_files", "read_file", "write_file", "edit_file", "cmd", "powershell", "search_web", "read_url") + COMPUTER_TOOLS
+TOOL_NAMES = ("list_files", "read_file", "write_file", "edit_file", "cmd", "powershell", "search_web", "read_url", "update_plan", "ask_user", "schedule_task") + lumesandbox.AI_TOOLS + COMPUTER_TOOLS
 TOOL_MARK = re.compile(r'(?:\$\$\s*)?\[\s*TOOL\s*[:\s]\s*(\w+)[^\]]*\]', re.IGNORECASE)   # "$$" na frente e opcional
 TOOL_MARK_SHORT = re.compile(r'\$\$\s*\[\s*(' + "|".join(TOOL_NAMES) + r')\s*\]', re.IGNORECASE)   # "$$[cmd] {...}$$" (sem a palavra TOOL)
 TOOL_INLINE = re.compile(r'\$\$\s*\[\s*(cmd|powershell|search_web|read_url|read_file|list_files)\s*[:=]\s*(.+?)\s*\]\s*\$\$', re.IGNORECASE | re.DOTALL)   # "$$[cmd: "dir"]$$"
@@ -1756,6 +2006,13 @@ NATIVE_TOOLS_ALL = [
     _schema("powershell", "Run a command in PowerShell", {"command": {"type": "string"}}, ["command"]),
     _schema("search_web", "Search the web. Choose how many results you need (fewer = cheaper and faster)", {"query": {"type": "string"}, "results": {"type": "integer", "description": "how many results (1-25); 3 to 5 is enough for simple questions"}}, ["query"]),
     _schema("read_url", "Read the text of a web page", {"url": {"type": "string"}}, ["url"]),
+    _schema("ask_user", "Ask the user to choose, when the decision is really theirs. 1 to 4 questions, each with 2 to 4 options; the user can also type another answer", {"questions": {"type": "array", "items": {"type": "object", "properties": {"header": {"type": "string"}, "question": {"type": "string"}, "multiSelect": {"type": "boolean"}, "options": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string"}, "description": {"type": "string"}}, "required": ["label"]}}}, "required": ["question", "options"]}}}, ["questions"]),
+    _schema("schedule_task", "Create a scheduled task in Lume: the instructions are sent to the AI at that time, while Lume is open. Asks the user permission", {"name": {"type": "string"}, "instructions": {"type": "string"}, "repeat": {"type": "string", "enum": ["once", "hourly", "daily", "weekly"]}, "time": {"type": "string", "description": "HH:MM"}, "at": {"type": "string", "description": "ISO date and time, only for once or weekly"}}, ["name", "instructions", "repeat"]),
+    _schema("sandbox_list", "List the cloud Linux sandboxes the user allowed you to use", {}, []),
+    _schema("sandbox_run", "Run a shell command inside one of the user's cloud sandboxes (not on the user's PC). Asks permission", {"sandbox_id": {"type": "string"}, "command": {"type": "string"}}, ["sandbox_id", "command"]),
+    _schema("sandbox_read", "Read a text file inside a cloud sandbox. Asks permission", {"sandbox_id": {"type": "string"}, "path": {"type": "string"}}, ["sandbox_id", "path"]),
+    _schema("sandbox_write", "Write a text file inside a cloud sandbox. Asks permission", {"sandbox_id": {"type": "string"}, "path": {"type": "string"}, "content": {"type": "string"}}, ["sandbox_id", "path", "content"]),
+    _schema("update_plan", "Show the user your task list. For jobs with 3 or more steps, call it at the start and again whenever a step changes", {"steps": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}}, "required": ["title", "status"]}}}, ["steps"]),
 ]
 NATIVE_TOOLS_ALL += [
     _schema("take_screenshot", "Take ONE screenshot (image only) of a target: app name, part of a window title, .exe name, PID (a number) or 'desktop' (the whole screen), or a category: 'browser', 'terminal', 'editor', 'explorer', 'chat' (one screenshot per open window, up to 3). If the exact name does not exist Lume uses the closest match and tells the owner. Always name the app the result says (e.g. Comet), not the one requested", {"target": {"type": "string", "description": "app name, window title, .exe name, PID, or 'desktop'"}, "include_overlay": {"type": "boolean", "description": "include the Alt+Space box in a desktop screenshot (default false)"}}, ["target"]),
@@ -1804,6 +2061,41 @@ def native_tool_call(model, messages, num_ctx=None, workdir=None):
     c = find_tool_call(msg.get("content") or "")   # alguns modelos respondem com o formato de texto mesmo assim
     return (c[0], c[1]) if c else None
 
+pending_question = {"q": None, "resolve": None}
+
+def clean_questions(raw):
+    """So o que a caixa de perguntas entende, com limites de tamanho. [] se nao der para perguntar."""
+    out = []
+    for q in (raw if isinstance(raw, list) else [])[:4]:
+        if not isinstance(q, dict) or not str(q.get("question") or "").strip(): continue
+        ops = [{"label": str((o.get("label") if isinstance(o, dict) else o) or "")[:80], "description": str(o.get("description") or "")[:200] if isinstance(o, dict) else ""} for o in (q.get("options") if isinstance(q.get("options"), list) else [])[:4]]
+        out.append({"header": str(q.get("header") or "")[:20], "question": str(q["question"])[:400], "multiSelect": bool(q.get("multiSelect")), "options": [o for o in ops if o["label"]]})
+    return out
+
+def ask_user_questions(raw, stop_check=None, lang="pt"):
+    """Mostra a(s) pergunta(s) e espera a resposta. Devolve o texto que volta para a IA."""
+    L = lambda pt, en: en if lang == "en" else pt
+    qs = clean_questions(raw)
+    if not qs: return L("Erro: passe \"questions\" com ao menos uma pergunta.", "Error: pass \"questions\" with at least one question.")
+    event = threading.Event(); got = {"a": None}; qid = secrets.token_hex(6)
+    def resolve(i, answers):
+        if i == qid: got["a"] = answers; event.set()
+    pending_question.update(q={"id": qid, "questions": qs}, resolve=resolve)
+    log("PERGUNTA", qs[0]["question"], COLOR_YELLOW)
+    while not event.wait(0.5):
+        if stop_generation_flag.is_set() or (stop_check and stop_check()): break
+    pending_question.update(q=None, resolve=None)
+    if not isinstance(got["a"], list): return L("O usuario pulou a pergunta. Siga com a sua melhor escolha.", "The user skipped the question. Go on with your best choice.")
+    return L("Respostas do usuario:\n", "User answers:\n") + "\n".join(f"- {str(r.get('question', ''))[:400]} => {str(r.get('answer', ''))[:600]}" for r in got["a"][:4] if isinstance(r, dict))
+
+def _judge_danger(description, command):
+    """Pergunta ao D3 enquanto o pedido de permissao esta na tela; se parecer perigoso, o aviso aparece nele (nunca aprova nem nega sozinho)."""
+    cfg = load_config(); key = (cfg.get("pollinations_api_key") or "").strip()
+    if not key or not command.strip() or not cfg.get("danger_ai", True): return
+    p = lumedecide.danger(key, command)
+    if p is not None and p >= 0.6 and pending_command["cmd"] == description and not pending_command["rule"]:
+        pending_command["rule"] = f"Parece perigoso ({round(p * 100)}% segundo o D3). Leia com calma antes de permitir."
+
 def ask_permission(description, stop_check=None, call=None):
     """Bloqueia ate o usuario aprovar/negar no popup (ou parar a geracao)."""
     event = threading.Event()
@@ -1816,6 +2108,8 @@ def ask_permission(description, stop_check=None, call=None):
         except Exception: pass
         pending_command["detail"] = str(call[1].get("content") if call[0] == "write_file" else call[1].get("new") if call[0] == "edit_file" else call[1].get("command", ""))[:6000]
     pending_command["resolve"] = resolve
+    if call and call[0] in ("cmd", "powershell", "sandbox_run") and not pending_command["rule"]:
+        threading.Thread(target=_judge_danger, args=(description, str(call[1].get("command", ""))), daemon=True).start()
     log("PERMISSAO", f"Aguardando o usuario: {description}", COLOR_YELLOW)
     while not event.wait(1):
         if stop_generation_flag.is_set() or (stop_check and stop_check()): resolve(False)
@@ -2017,6 +2311,15 @@ GROQ_URL = "https://api.groq.com/openai/v1"
 GROQ_EXCLUDE = re.compile(r"whisper|orpheus|guard|safeguard|allam|tts|embed", re.I)
 _groq_cache = {"t": 0, "models": []}
 
+def unlocked(cfg, prov):
+    """Lista destravada: o Lume mostra TODOS os modelos que o provedor oferece (inclusive pagos), sem os filtros dele.
+    Liga com a caixa em Configuracoes (config "unlock": ["openrouter", ...] ou ["all"]), com "<provedor>_lock": false no config.json
+    ou com a variavel de ambiente LUME_UNLOCK="openrouter,groq" (ou "all"). O nome e o comeco do campo da chave: openrouter, groq, literouter..."""
+    raw = cfg.get("unlock"); marcados = set(raw if isinstance(raw, list) else []) | set(re.split(r"[\s,;]+", str(_env("UNLOCK") or "").lower()))
+    return "all" in marcados or prov in marcados or cfg.get(prov + "_lock") is False or cfg.get("all_lock") is False
+
+def _lock_name(prov): return X_PROVIDERS[prov][0].replace("_api_key", "")
+
 def groq_models(cfg, force=False):
     """Modelos de conversa do Groq ([{id, ctx, max_out}]); em cache por 1 h."""
     key = (cfg.get("groq_api_key") or "").strip()
@@ -2024,7 +2327,7 @@ def groq_models(cfg, force=False):
     if not force and _groq_cache["models"] and time.time() - _groq_cache["t"] < 3600: return _groq_cache["models"]
     req = urllib.request.Request(GROQ_URL + "/models", headers={"Authorization": "Bearer " + key, "User-Agent": "lume-app"})
     with urllib.request.urlopen(req, timeout=20) as r: data = json.load(r).get("data", [])
-    out = [{"id": m["id"], "ctx": m.get("context_window") or 0, "max_out": m.get("max_completion_tokens") or 0} for m in data if m.get("id") and m.get("active", True) and not GROQ_EXCLUDE.search(m["id"])]
+    out = [{"id": m["id"], "ctx": m.get("context_window") or 0, "max_out": m.get("max_completion_tokens") or 0} for m in data if m.get("id") and (unlocked(cfg, "groq") or (m.get("active", True) and not GROQ_EXCLUDE.search(m["id"])))]
     out.sort(key=lambda m: m["id"]); _groq_cache.update(t=time.time(), models=out)
     return out
 
@@ -2081,6 +2384,9 @@ def vercel_models(cfg, force=False):
     if not key: return []
     if not force and _vc_cache["models"] and time.time() - _vc_cache["t"] < 3600: return _vc_cache["models"]
     have = {m.get("id"): m for m in _openai_models(VERCEL_URL, key)}
+    if unlocked(cfg, "vercel"):
+        out = [{"id": i, "name": m.get("name") or i, "ctx": m.get("context_window") or 128000, "unlocked": True} for i, m in sorted(have.items()) if i and m.get("type") in (None, "language", "chat")]
+        _vc_cache.update(t=time.time(), models=out); return out
     out = [{"id": mid, "name": name, "ctx": (have[mid].get("context_window") or 128000)} for mid, name in VERCEL_MODELS if mid in have]
     _vc_cache.update(t=time.time(), models=out); return out
 
@@ -2207,6 +2513,8 @@ def extra_models(prov, cfg, force=False, raw=False):
     data = _openai_models(base, key); out = []
     for m in data:
         mid = str(m.get("id") or "")
+        if mid and unlocked(cfg, _lock_name(prov)):
+            out.append({"id": mid, "name": m.get("name") or m.get("display_name") or mid, "ctx": m.get("context_window") or m.get("max_context_tokens") or m.get("context_length") or 128000, "vision": False, "unlocked": True}); continue
         if not mid or re.search(r"mythomax|celeris|isign|lfm", mid, re.I): continue
         kind = X_KIND.get(prov, "openai")
         if kind == "ac":
@@ -2239,7 +2547,7 @@ def extra_models(prov, cfg, force=False, raw=False):
     if out:
         try: last = _read_json(LAST_FILE, {}); last = last if isinstance(last, dict) else {}; last[prov] = out; _write_json(LAST_FILE, last)
         except OSError: pass
-    return out if raw else [m for m in out if model_is_healthy(prov, m["id"])]
+    return out if raw or unlocked(cfg, _lock_name(prov)) else [m for m in out if model_is_healthy(prov, m["id"])]
 
 def llm7_models(cfg, force=False):
     """So os do plano "turbo" (usage_based_only falso): funcionam com saldo zero. Os outros cobram por uso."""
@@ -2249,7 +2557,7 @@ def llm7_models(cfg, force=False):
     out = []
     for m in _openai_models(LLM7_URL, key):
         mo = m.get("modalities") or {}
-        if m.get("usage_based_only") is not False or mo.get("output") != ["text"] or "whisper" in m.get("id", "") or "Voxtral" in m.get("id", ""): continue
+        if not unlocked(cfg, "llm7") and (m.get("usage_based_only") is not False or mo.get("output") != ["text"] or "whisper" in m.get("id", "") or "Voxtral" in m.get("id", "")): continue
         out.append({"id": m["id"], "ctx": m.get("context_window") or 32768, "tools": bool(m.get("tools_calling")), "vision": "image" in (mo.get("input") or [])})
     out.sort(key=lambda m: m["id"]); _l7_cache.update(t=time.time(), models=out); return out
 
@@ -2338,11 +2646,12 @@ def tomdacat_models(cfg, force=False):
     req = urllib.request.Request(TDC_URL + "/api/models", headers={"Authorization": "Bearer " + key, "User-Agent": "lume-app"})
     with urllib.request.urlopen(req, timeout=20) as r: data = {m["id"]: m for m in json.load(r).get("data", []) if m.get("id")}
     out = []
-    for mid, name, tools, warn in TDC_MODELS:
+    lista = [(i, i, False, "Lista destravada: este modelo pode cobrar do seu saldo ou nem funcionar no seu plano.") for i in sorted(data)] if unlocked(cfg, "tomdacat") else TDC_MODELS
+    for mid, name, tools, warn in lista:
         m = data.get(mid)
         if not m: continue
         pr = m.get("pricing") or {}; cin, cout = pr.get("credits_per_million_input") or 0, pr.get("credits_per_million_output") or 0
-        if pr.get("paid_only") or max(cin, cout) > TDC_MAX_CR: continue
+        if not unlocked(cfg, "tomdacat") and (pr.get("paid_only") or max(cin, cout) > TDC_MAX_CR): continue
         out.append({"id": mid, "name": name, "tools": tools, "warn": warn, "cr_in": cin, "cr_out": cout})
     _tdc_cache.update(t=time.time(), models=out)
     return out
@@ -2392,14 +2701,15 @@ def openrouter_free_models(force=False):
     """Modelos de texto 100% gratis (preco 0 na entrada e na saida) do catalogo do OpenRouter; em cache por 1 h."""
     if not force and _or_cache["models"] and time.time() - _or_cache["t"] < 3600: return _or_cache["models"]
     with urllib.request.urlopen(urllib.request.Request(OR_URL + "/models", headers={"User-Agent": "lume-app"}), timeout=15) as r: data = json.load(r).get("data", [])
+    destravado = unlocked(load_config(), "openrouter")
     out = []
     for m in data:
         pr = m.get("pricing") or {}
         try: free = all(float(pr.get(k) or 0) == 0 for k in ("prompt", "completion", "request", "image")) and pr.get("prompt") is not None
         except (TypeError, ValueError): free = False
         arch = m.get("architecture") or {}; outm, inm = arch.get("output_modalities") or ["text"], arch.get("input_modalities") or ["text"]
-        if not free or list(outm) != ["text"] or not m.get("id") or MODEL_EXCLUDE.search(m["id"]): continue   # so os que respondem apenas texto (sai musica, imagem, audio)
-        out.append({"id": m["id"], "name": m.get("name") or m["id"], "ctx": m.get("context_length") or 0, "vision": "image" in inm,
+        if not m.get("id") or (not destravado and (not free or list(outm) != ["text"] or MODEL_EXCLUDE.search(m["id"]))) or "text" not in outm: continue   # so os que respondem apenas texto (sai musica, imagem, audio)
+        out.append({"id": m["id"], "free": free, "name": m.get("name") or m["id"], "ctx": m.get("context_length") or 0, "vision": "image" in inm,
                     "think": "reasoning" in (m.get("supported_parameters") or [])})
     out.sort(key=lambda x: x["name"].lower()); _or_cache.update(t=time.time(), models=out)
     return out
@@ -2412,7 +2722,7 @@ def stream_openrouter(model, messages, think, cfg, max_tokens=None):
     key = cfg.get("openrouter_api_key") or ""
     if not key: raise Exception("Chave do OpenRouter nao configurada. Abra Configuracoes e cole sua chave.")
     slug = model[3:]
-    if not slug.endswith(":free"):
+    if not slug.endswith(":free") and not unlocked(cfg, "openrouter"):
         try: ok = any(m["id"] == slug for m in openrouter_free_models())
         except Exception: ok = False
         if not ok: raise Exception("Este modelo do OpenRouter nao e gratis: o Lume so usa modelos gratis.")
@@ -2456,6 +2766,16 @@ def parse_ratelimit(h):
     out = {"req_limit": num("x-ratelimit-limit-requests"), "req_left": num("x-ratelimit-remaining-requests"), "tok_limit": num("x-ratelimit-limit-tokens"), "tok_left": num("x-ratelimit-remaining-tokens"),
            "req_reset": h.get("x-ratelimit-reset-requests"), "tok_reset": h.get("x-ratelimit-reset-tokens")}
     return out if (out["req_left"] is not None or out["tok_left"] is not None) else None
+
+def _cache_usage(usage):
+    """{cached, cache_write}: quantos tokens da entrada vieram do cache e quantos foram gravados nele (cada provedor usa um nome)."""
+    det = usage.get("prompt_tokens_details") or {}
+    def num(*vals):
+        for v in vals:
+            if isinstance(v, (int, float)) and v > 0: return int(v)
+        return 0
+    return {"cached": num(det.get("cached_tokens"), usage.get("cache_read_input_tokens"), usage.get("prompt_cache_hit_tokens")),
+            "cache_write": num(det.get("cache_write_tokens"), det.get("cache_creation_tokens"), usage.get("cache_creation_input_tokens"))}
 
 def _sse_chat(response, t0, err_map, first_timeout=None, idle_timeout=None):
     """Le a resposta em stream (SSE) de uma API compativel com OpenAI e gera ('content'|'thinking'|'stats', valor).
@@ -2521,7 +2841,7 @@ def _sse_chat(response, t0, err_map, first_timeout=None, idle_timeout=None):
         # Se quase todo o tempo foi espera antes do 1o dado, ou o resultado e impossivel, vale o tempo total do pedido.
         burst = bool(first) and win < 0.25   # a resposta toda chegou junta: nao da para medir o ritmo; se chegou espalhada (mesmo curta), a janela vale
         gen = total if (burst or usage["completion_tokens"] / win > 2500) else win
-        yield "stats", {"tokens": usage["completion_tokens"], "seconds": gen, "buffered": gen == total, "limits": limits, "prompt_tokens": usage.get("prompt_tokens", 0), "prompt_seconds": (first - t0) if first else 0, "load_seconds": 0, "total_seconds": now - t0}
+        yield "stats", {"tokens": usage["completion_tokens"], "seconds": gen, "buffered": gen == total, "limits": limits, "prompt_tokens": usage.get("prompt_tokens", 0), **_cache_usage(usage), "prompt_seconds": (first - t0) if first else 0, "load_seconds": 0, "total_seconds": now - t0}
 
 def cf_creds(cfg): return (cfg.get("cloudflare_api_token") or "").strip(), (cfg.get("cloudflare_account_id") or "").strip()
 
@@ -2545,7 +2865,7 @@ def cloudflare_models(cfg, force=False, raw=False):
         items = d.get("result") or []
         for m in items:
             name = m.get("name") or ""
-            if not name.startswith(("@cf/", "@hf/")) or MODEL_EXCLUDE.search(name): continue
+            if not name.startswith(("@cf/", "@hf/")) or (MODEL_EXCLUDE.search(name) and not unlocked(cfg, "cloudflare")): continue
             props = {p.get("property_id"): p.get("value") for p in (m.get("properties") or []) if isinstance(p, dict)}
             try: ctx = int(props.get("context_window") or 0)
             except (TypeError, ValueError): ctx = 0
@@ -2560,7 +2880,7 @@ def cloudflare_models(cfg, force=False, raw=False):
         if len(items) < 100: break
         page += 1
     out.sort(key=lambda x: (x["vendor"], x["name"])); _cf_cache.update(t=time.time(), acc=acc, models=out)
-    return out if raw else [m for m in out if m["id"] not in set(cfg.get("cloudflare_blocked") or [])]
+    return out if raw or unlocked(cfg, "cloudflare") else [m for m in out if m["id"] not in set(cfg.get("cloudflare_blocked") or [])]
 
 _cf_probe = {"running": False}
 
@@ -2668,7 +2988,7 @@ POL_MODELS = [
     ("openai/gpt-5.4", {}), ("openai/gpt-5.4-mini", {}), ("openai/gpt-5.5", {}), ("openai/gpt-5.6-sol", {"keep": True}), ("openai/gpt-5.6-terra", {}),
     ("openai/gpt-6-sol", {}), ("openai/gpt-6.1-sol", {"keep": True}), ("openai/gpt-6.1-terra", {}), ("openai/gpt-6-astra", {}), ("openai/gpt-oss-20b", {}),
     ("community/gggff123/gpt-5-nano", {}), ("community/chirag-gamer/gpt-oss-120b", {}),
-    ("community/YoannDev90/qwen3.7-flash", {}), ("community/MarcosFRG/gemini-3.1-flash-lite", {"pin": 0.5, "pout": 1.5, "guess": True}),
+    ("community/YoannDev90/qwen3.7-flash", {}), ("community/YoannDev90/nvidia-mistral-large-4-1t-a52b:free", {}), ("community/YoannDev90/vercel-nemotron-3.5-lightning:free", {}), ("community/MarcosFRG/gemini-3.1-flash-lite", {"pin": 0.5, "pout": 1.5, "guess": True}),
     ("deepseek/deepseek-v4.1-flash", {}), ("community/MarcosFRG/deepseek-v4.1-flash", {}), ("community/scriptsnsenses-sys/deepseek-v4.1-flash", {}), ("community/vendouple/deepseek-v4.1-flash", {"pin": 0.06, "pout": 0.5}), ("community/vendouple/deepseek-v4.1-flash-1017", {}),
     ("deepseek/deepseek-v4-flash", {}), ("community/gggff123/deepseek-v4-flash:free", {"free": True, "flaky": True}),
     ("community/gggff123/qwen3.8-27b:free", {"free": True, "flaky": True}),
@@ -2806,11 +3126,15 @@ def pollinations_models(cfg):
     """Cada provedor e um modelo a parte ([{id, name, provider, ctx, vision, pin, pout, free, health, success, speed}]); a interface junta os que sao o mesmo modelo."""
     key = cfg.get("pollinations_api_key") or ""
     cat = pollinations_catalog(key); out = []; lat = pol_latency(key)
-    show_paid = bool(cfg.get("pol_show_paid")); entries = list(POL_MODELS)
+    tudo = unlocked(cfg, "pollinations"); show_paid = tudo or bool(cfg.get("pol_show_paid")); entries = list(POL_MODELS)
+    if tudo:   # destravado: todos os modelos de texto do catalogo, inclusive os da comunidade
+        have = {m for m, _ in entries}
+        entries += [(mid, {"tabs": "both"}) for mid, m in cat.items() if mid not in have and (m.get("category") or "text") == "text"]
     if show_paid:   # "mostrar modelos pagos": sem teto de preco, e entram todos os modelos oficiais de texto que so aceitam pollen pago
         have = {m for m, _ in entries}
         entries += [(mid, {"tabs": "both"}) for mid, m in cat.items() if mid not in have and m.get("paid_only") and not m.get("community") and (m.get("category") or "text") == "text"]
     for mid, ex in entries:
+        if cat and mid.startswith("community/") and mid not in cat: continue   # modelo da comunidade que saiu do catalogo (daria erro 400)
         m = cat.get(mid) or {}; pin, pout = _pol_price(m) if m else (ex.get("pin", 0.0), ex.get("pout", 0.0))
         if m and not m.get("pricing"): pin, pout = ex.get("pin", 0.0), ex.get("pout", 0.0)
         hl = m.get("health") or {}; inm = m.get("input_modalities") or ["text"]
@@ -2821,7 +3145,7 @@ def pollinations_models(cfg):
         out.append({"id": mid, "name": m.get("title") or mid.split("/")[-1], "provider": mid.split("/")[1] if mid.startswith("community/") else "oficial",
                     "ctx": m.get("context_length") or 128000, "vision": "image" in inm, "pin": pin, "pout": pout, "free": free, "guess": bool(ex.get("guess")),
                     "health": hl.get("status") or ("degraded" if ex.get("flaky") else "?"), "success": hl.get("success_rate"), "created": m.get("created"), "official": not mid.startswith("community/"), "prio": bool(ex.get("prio")), "speed": ex.get("speed", 0), "tabs": ex.get("tabs", "chat"),
-                    "paid_only": bool(m.get("paid_only")), "pcache": _pol_cache_price(m),
+                    "paid_only": bool(m.get("paid_only")), "pcache": _pol_cache_price(m), "pcwrite": _pol_cache_price(m, "promptCacheWriteTokens"),
                     "warn": ex.get("warn") or ("Só funciona com pollen pago (o pollen grátis das missões não vale)." if m.get("paid_only") else "") or (f"Limite de {m['per_user_rpm']} pedidos por minuto: se mandar varias mensagens seguidas pode dar erro de limite." if m.get("per_user_rpm") and m["per_user_rpm"] <= 5 else ""),
                     "reasoning": bool(m) and ("reasoning" in (m.get("capabilities") or []) or bool(m.get("reasoning"))), "effort": "reasoning_effort" in (m.get("supported_parameters") or []),
                     "tools": ("tool_calling" in (m.get("capabilities") or []) or bool(m.get("tools"))) if m else None, "rpm": m.get("per_user_rpm"), "p50": lat.get(mid),
@@ -2834,9 +3158,9 @@ def pol_chain(slug, cfg):
 
 POL_HTTP_ERRORS = {401: "Chave do Pollinations invalida (401). Confira a chave em Configuracoes.", 403: "A chave do Pollinations nao tem permissao (403).", 402: "Saldo de pollen insuficiente (402). Ganhe pollen nas missoes ou compre mais.", 429: "Limite do Pollinations atingido (429). Espere um pouco."}
 
-def _pol_cache_price(m):
+def _pol_cache_price(m, campo="promptCachedTokens"):
     """Preco (pollen por milhao) do token de entrada lido do cache; 0 = o modelo nao anuncia cache de prompt."""
-    try: return float(((m or {}).get("pricing") or {}).get("promptCachedTokens") or 0) * 1e6
+    try: return float(((m or {}).get("pricing") or {}).get(campo) or 0) * 1e6
     except (TypeError, ValueError): return 0.0
 
 def _pol_cache_hints(payload, slug):
@@ -2854,6 +3178,22 @@ def _pol_cache_hints(payload, slug):
         msgs[i] = dict(msgs[i], content=blocks)
 
 POL_RETRY_CODES = (500, 502, 503, 504, 520, 521, 522, 523, 524, 530)
+
+POL_LOW_BALANCE = "This model needs a paid balance"
+
+def _pol_check_balance(items):
+    """A Pollinations as vezes responde "precisa de saldo pago" como se fosse a IA falando: isso vira um erro legivel (e o Lume tenta o proximo provedor)."""
+    held = ""
+    for kind, value in items:
+        if held is not None and kind == "content":
+            held += str(value); head = held.lstrip()
+            if POL_LOW_BALANCE.startswith(head) or head.startswith(POL_LOW_BALANCE): continue
+            value, held = held, None
+        yield kind, value
+    if held and held.lstrip().startswith(POL_LOW_BALANCE):
+        price = re.search(r"\$\s?(\d+(?:\.\d+)?)", held)
+        raise Exception("A Pollinations recusou: este modelo exige saldo comprado para comecar" + (f" (cerca de US$ {price.group(1)})" if price else "") + ". Escolha outro modelo ou provedor, ou veja o saldo em https://enter.pollinations.ai/top-up")
+    if held: yield "content", held
 
 def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=False, effort=None):
     """Gera ('content'|'thinking'|'stats'|'status', valor) pela API compativel com OpenAI do Pollinations; no DeepSeek V4.1, se o provedor cair antes de responder tenta o proximo mais barato."""
@@ -2919,8 +3259,8 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
             continue
         got = False
         try:
-            for item in _sse_chat(response, t0, {}):
-                got = True; yield item
+            for item in _pol_check_balance(_sse_chat(response, t0, {})):
+                got = got or item[0] != "stats"; yield item
             return
         except Exception as e:
             if got: raise
@@ -3241,11 +3581,13 @@ LOOPBACK_IPS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 # So estes arquivos sao servidos (nunca config.json, history.json, app.py...)
 STATIC_PAGES = ("/", "/index.html")
-PAGE_ALIAS = {"/share": "/share.html", "/dashboard": "/dashboard.html", "/feedback": "/feedback.html", "/quick": "/quick.html", "/pet": "/pet.html"}
+PAGE_ALIAS = {"/share": "/share.html", "/dashboard": "/dashboard.html", "/feedback": "/feedback.html", "/quick": "/quick.html"}
 # So o proprio PC (janela do app) pode usar estas rotas
-LOCAL_ONLY_POST = ("/api/panel_models", "/api/open_path", "/api/mcp_auto", "/api/mcp_save", "/api/save_config", "/api/save_key", "/api/server_config", "/api/perf_interval",
-                   "/api/custom_theme", "/api/custom_theme_delete", "/api/account_import", "/api/config_import", "/api/pol_effort_probe", "/api/account/login", "/api/account/logout", "/api/resolve_pending", "/api/export", "/api/ios_profile_save", "/api/undo", "/api/stats_clear", "/api/open_url", "/api/update_apply", "/api/restart_app", "/api/run_code", "/api/run_stop", "/api/tunnel_start", "/api/tunnel_stop", "/api/tunnel_install", "/api/app_options", "/api/model_pull", "/api/model_delete", "/api/models_update_now", "/api/cloudflare_usage_set")
-PUBLIC_POST = ("/api/auth/login", "/api/auth/logout", "/api/guest/register", "/api/guest/code")
+LOCAL_ONLY_POST = ("/api/panel_models", "/api/open_path", "/api/mcp_auto", "/api/mcp_save", "/api/mcp_polli", "/api/claude_tool", "/api/terminal", "/api/files", "/api/notify", "/api/save_config", "/api/save_key", "/api/server_config", "/api/perf_interval",
+                   "/api/conta/zerar", "/api/opencode", "/api/vm", "/api/sandbox", "/api/pol_login", "/api/judge", "/api/custom_theme", "/api/custom_theme_delete", "/api/account_import", "/api/config_import", "/api/pol_effort_probe", "/api/account/login", "/api/account/logout", "/api/resolve_pending", "/api/answer_question", "/api/export", "/api/ios_profile_save", "/api/undo", "/api/stats_clear", "/api/open_url", "/api/update_apply", "/api/restart_app", "/api/run_code", "/api/run_stop", "/api/tunnel_start", "/api/tunnel_stop", "/api/tunnel_install", "/api/app_options", "/api/model_pull", "/api/model_delete", "/api/models_update_now", "/api/cloudflare_usage_set")
+PUBLIC_POST = ("/api/auth/login", "/api/auth/logout", "/api/guest/register", "/api/guest/code", "/api/guest/entrar", "/api/guest/recuperar")
+# com a conta do PC trancada por senha, SO estas rotas /api/ respondem para quem e dono (o resto: 423)
+LOCKED_OK = PUBLIC_POST + ("/api/auth/status", "/api/ping", "/api/ui_rev", "/api/discover", "/api/ca_profile", "/api/ca_cer", "/api/conta", "/api/conta/entrar", "/api/conta/recuperar", "/api/account/login", "/api/account/logout")
 LOGIN_MAX_FAILS, LOGIN_LOCK_SECONDS = 5, 60
 login_failures = {}   # ip -> [falhas, inicio]
 httpd = None
@@ -3457,7 +3799,7 @@ def start_https_server():
 
 class AppHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
-        self.send_header('Cache-Control', 'no-cache')   # o celular nao pode ficar com uma versao antiga da pagina
+        self.send_header('Cache-Control', 'max-age=604800' if str(getattr(self, 'path', '')).startswith(('/icons/', '/fonts/')) else 'no-cache')   # a pagina nunca fica velha no celular; logos e fontes ficam guardados (sem isso os logos piscavam)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Referrer-Policy', 'no-referrer')
@@ -3543,6 +3885,108 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
     def is_authed(self):
         return self.auth_level()[0] == "owner"
 
+    def account_tokens(self):
+        """Tokens de sessao de conta que este aparelho mandou (cookie lume_conta ou cabecalho)."""
+        out = [self.headers.get('X-Account-Token') or '']
+        for part in (self.headers.get('Cookie') or '').split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == 'lume_conta': out.append(v)
+        return [t for t in out if t]
+
+    def account_cookie(self, tok):
+        return "lume_conta=" + tok + "; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if self.is_secure_conn() else "") + ("" if tok else "; Max-Age=0")
+
+    def refuse_locked(self, p):
+        """True (e ja respondeu 423) se a conta aberta no PC tem senha e este aparelho nao a digitou."""
+        if not p.startswith('/api/') or p in LOCKED_OK or self.auth_level()[0] != 'owner': return False
+        if AUTH.unlocked(account_key(), self.account_tokens()): return False
+        self.send_json({"error": "locked_account"}, 423); return True
+
+    # ---------- senha das contas ----------
+    AUTH_ERRORS = {"short": ("A senha precisa ter mais de 6 caracteres.", 400), "long": ("Senha grande demais (maximo de 10000 caracteres).", 400), "wrong": ("Senha ou codigo incorreto.", 403),
+                   "locked": ("Muitas tentativas erradas. Espere um pouco.", 429), "broken": ("O arquivo de senhas esta danificado: as contas ficam trancadas.", 500)}
+
+    def auth_fail(self, e):
+        msg, code = self.AUTH_ERRORS.get(e.code, ("Nao deu certo.", 400))
+        if e.code == "wrong": log("AUTH", f"Senha de conta incorreta ({self.client_ip()})", COLOR_RED)
+        return self.send_json({"error": e.code, "message": msg, "wait": e.wait}, code)
+
+    def lane(self):
+        """Fila de tentativas separada: quem erra de longe nao tranca quem esta no proprio PC."""
+        return "pc" if self.is_desktop() else "rede"
+
+    def account_status(self):
+        """GET /api/conta: o que o painel e a tela de bloqueio precisam saber (nunca conteudo das conversas)."""
+        lvl, gu = self.auth_level()
+        if lvl is None: return self.send_json({"error": "unauthorized"}, 401)
+        if lvl == 'guest':
+            uid, u = gu; key = "guest:" + uid
+            return self.send_json({"kind": "guest", "paid_mode": False, "name": u["name"], **AUTH.info(key), "locked": False, "sessions": [{"ip": t.get("ip", ""), "ua": t.get("ua", ""), "created": t.get("created", 0), "last": t.get("last", 0), "here": k == self.get_token()} for k, t in u.get("tokens", {}).items()]})
+        key = account_key(); open_ = AUTH.unlocked(key, self.account_tokens()); local = self.is_local()
+        out = {"kind": "pc", "paid_mode": paid_mode(), "name": ACTIVE_ACCOUNT or OWNER_NAME, "owner": not ACTIVE_ACCOUNT, "local": local, **AUTH.info(key), "locked": not open_, "wait": AUTH.wait_for(key, self.lane())}
+        if local: out["accounts"] = [{"name": n or OWNER_NAME, "owner": not n, "has_password": AUTH.has(account_key(n)), "current": n == ACTIVE_ACCOUNT} for n in [""] + list_accounts()]
+        if open_:
+            out["sessions"] = AUTH.listing(key, self.account_tokens())
+            if local: out["chats"] = len(load_history()); out["memories"] = len(load_state().get("memories", []))
+            out["owner_has_password"] = AUTH.has(account_key(""))
+        return self.send_json(out)
+
+    def account_post(self, p, data, gu=None):
+        """POST /api/conta/...: gu = (id, conta) quando e um amigo; senao a conta aberta no PC."""
+        if not isinstance(data, dict): return self.send_json({"error": "json invalido"}, 400)
+        key = "guest:" + gu[0] if gu else account_key(); name = gu[1]["name"] if gu else (ACTIVE_ACCOUNT or OWNER_NAME)
+        action = p[len('/api/conta/'):]; ip = self.client_ip(); ua = self.headers.get('User-Agent'); tokens = self.account_tokens()
+        def opened(extra=None):
+            tok = AUTH.open(key, ip, ua)
+            return self.send_json({"ok": True, **(extra or {})}, headers={"Set-Cookie": self.account_cookie(tok)})
+        try:
+            if action in ("entrar", "recuperar"):
+                if gu: return self.send_json({"error": "forbidden"}, 403)
+                if action == "entrar": AUTH.verify(key, data.get("password"), self.lane()); log("CONTA", f"Conta {name} aberta ({ip})", COLOR_GREEN); return opened()
+                code = AUTH.recover(key, data.get("code"), data.get("password"), self.lane()); log("CONTA", f"Senha de {name} redefinida pelo codigo ({ip})", COLOR_YELLOW); return opened({"code": code})
+            # daqui para baixo, so com a conta aberta (o amigo ja entrou com o token dele) e, no PC, so do proprio PC / link root
+            if not gu and not self.is_local(): return self.send_json({"error": "local_only"}, 403)
+            if not gu and not AUTH.unlocked(key, tokens): return self.send_json({"error": "locked_account"}, 423)
+            if action == "senha":
+                had = AUTH.has(key); code = AUTH.set_password(key, data.get("password"), data.get("current"), self.lane())
+                if gu and had: guests.keep_token(gu[0], self.get_token())
+                log("CONTA", f"Senha de {name} {'trocada' if had else 'criada'}", COLOR_GREEN); return opened({"code": code})
+            if action == "codigo": return self.send_json({"ok": True, "code": AUTH.new_code(key, data.get("current"), self.lane())})
+            if action == "remover":
+                if gu: return self.send_json({"error": "forbidden", "message": "Peca ao dono para zerar a sua senha."}, 403)
+                AUTH.remove(key, data.get("current"), lane=self.lane()); log("CONTA", f"Senha de {name} removida", COLOR_YELLOW); return self.send_json({"ok": True}, headers={"Set-Cookie": self.account_cookie("")})
+            if action == "bloquear":
+                if gu: return self.send_json({"error": "forbidden"}, 403)
+                AUTH.close(tokens); return self.send_json({"ok": True}, headers={"Set-Cookie": self.account_cookie("")})
+            if action == "sair_outros":
+                if gu: guests.keep_token(gu[0], self.get_token())
+                AUTH.drop(key, keep=tokens); return self.send_json({"ok": True})
+            if action == "zerar":   # o dono (com senha, e com a conta dele aberta) tira a senha de outra conta do PC
+                if gu or ACTIVE_ACCOUNT or not AUTH.has(account_key("")): return self.send_json({"error": "forbidden", "message": "So a conta do dono, protegida por senha, pode zerar a senha de outra conta."}, 403)
+                other = canon_account(data.get("name"))
+                if not other: return self.send_json({"error": "forbidden", "message": "Conta invalida."}, 400)
+                AUTH.remove(account_key(other), force=True); log("CONTA", f"O dono zerou a senha de {other}", COLOR_YELLOW); return self.send_json({"ok": True})
+        except lumeauth.AuthError as e: return self.auth_fail(e)
+        return self.send_json({"error": "rota desconhecida"}, 404)
+
+    def guest_password_login(self, p, data):
+        """/api/guest/entrar (nome + senha) e /api/guest/recuperar (nome + codigo + senha nova)."""
+        ip, now = self.client_ip(), time.time()
+        wait = self.rate_locked(ip, now)
+        if wait: return self.send_json({"error": "locked", "message": self.AUTH_ERRORS["locked"][0], "wait": wait}, 429)
+        name = str(data.get("name") or "").strip()[:40]; uid = guests.find_by_name(name)
+        key = "guest:" + uid if uid else "guest:?" + name.lower()
+        try:
+            extra = {}
+            if p == '/api/guest/entrar': AUTH.verify(key, data.get("password"), self.lane())
+            else: extra["code"] = AUTH.recover(key, data.get("code"), data.get("password"), self.lane()); guests.keep_token(uid, "")
+        except lumeauth.AuthError as e:
+            if e.code == "wrong": self.rate_fail(ip, now)
+            return self.auth_fail(e)
+        tok = guests.new_session(uid, ip, self.headers.get('User-Agent'))
+        log("AMIGOS", f"Conta conectada com senha: {guests.data['users'][uid]['name']} ({ip})", COLOR_GREEN)
+        return self.send_json({"ok": True, "name": guests.data["users"][uid]["name"], **extra}, headers=self.guest_cookie(tok))
+
     def do_OPTIONS(self):
         self.send_response(204); self.end_headers()
 
@@ -3574,6 +4018,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if not p.startswith('/api/'):
             return self.serve_static(p)
         local = self.is_local()
+        if self.refuse_locked(p): return
+        if p == '/api/conta': return self.account_status()
+        if p == '/api/pol_news': return self.send_json(pol_news())
         if p == '/api/app_options':
             if not local: return self.send_json({"error": "local_only"}, 403)
             return self.send_json(app_options())
@@ -3591,7 +4038,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p == '/api/mcp':
             if not local or not lumemcp: return self.send_json({"error": "local_only"}, 403)
             _c = load_config().get("mcp_servers") or {}
-            return self.send_json({"json": lumemcp.to_json(_c), "status": lumemcp.status(_c), "auto": bool(load_config().get("mcp_auto_allow"))})
+            return self.send_json({"json": lumemcp.to_json(_c), "status": lumemcp.status(_c), "polli": lumemcp.polli_state(load_config().get("mcp_polli"), load_config().get("pollinations_api_key")), "auto": bool(load_config().get("mcp_auto_allow"))})
         if p == '/api/tunnel':
             if not local: return self.send_json({"error": "local_only"}, 403)
             return self.send_json({**tunnel_state, "cloudflared": bool(find_cloudflared()), "tailscale": tailscale_status(), "port": PORT})
@@ -3634,7 +4081,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p == '/api/usage':
             return self.send_json(load_config().get("usage", {}))
         if p == '/api/check_pending':
-            return self.send_json({"cmd": pending_command["cmd"], "rule": pending_command["rule"], "detail": pending_command["detail"]} if local else {"cmd": ""})   # so o PC aprova comandos
+            return self.send_json({"cmd": pending_command["cmd"], "rule": pending_command["rule"], "detail": pending_command["detail"], "question": pending_question["q"]} if local else {"cmd": ""})   # so o PC aprova comandos
         if p == '/api/history':
             return self.send_json(load_history())
         if p == '/api/state':
@@ -3749,7 +4196,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(out)
         if p == '/api/config_status':
             cfg = load_config()
-            return self.send_json({"pol_show_paid": bool(cfg.get("pol_show_paid")), "pol_prompt_cache": bool(cfg.get("pol_prompt_cache", True)), "groq_key_saved": bool(cfg.get("groq_api_key")), "openrouter_key_saved": bool(cfg.get("openrouter_api_key")), "cloudflare_saved": all(cf_creds(cfg)), "pollinations_saved": bool(cfg.get("pollinations_api_key")), "tomdacat_saved": bool(cfg.get("tomdacat_api_key")), "vercel_saved": bool(cfg.get("vercel_api_key")), "llm7_saved": bool(cfg.get("llm7_api_key")), "x_saved": {p: bool(cfg.get(v[0])) for p, v in X_PROVIDERS.items()}, "aichixia_saved": bool(cfg.get("aichixia_api_key")), "aihubmix_saved": bool(cfg.get("aihubmix_api_key")), "literouter_saved": bool(cfg.get("literouter_api_key")),  "feedback_url": cfg.get("feedback_url", ""), "exa_key_saved": bool(exa_api_key(cfg)), "search_provider": cfg.get("search_provider", "auto"), "exa_type": cfg.get("exa_type", "lite"), "search_results": max_results(), "search_daily_limit": cfg.get("search_daily_limit", 100), "exa_today": exa_searches_today(), "auto_allow": bool(cfg.get("auto_allow")), "computer_control": bool(cfg.get("computer_control")) and computer_supported(), "computer_supported": computer_supported(), "max_agent_steps": int(cfg.get("max_agent_steps") or MAX_AGENT_STEPS), "workdir": get_workdir(cfg) if local else "", "default_workdir": BASE_DIR if local else ""})
+            return self.send_json({"exa_burn": bool(cfg.get("exa_burn")), "unlock": cfg.get("unlock") or [], "pol_show_paid": bool(cfg.get("pol_show_paid")), "pol_prompt_cache": bool(cfg.get("pol_prompt_cache", True)), "danger_ai": bool(cfg.get("danger_ai", True)), "groq_key_saved": bool(cfg.get("groq_api_key")), "openrouter_key_saved": bool(cfg.get("openrouter_api_key")), "cloudflare_saved": all(cf_creds(cfg)), "pollinations_saved": bool(cfg.get("pollinations_api_key")), "tomdacat_saved": bool(cfg.get("tomdacat_api_key")), "vercel_saved": bool(cfg.get("vercel_api_key")), "llm7_saved": bool(cfg.get("llm7_api_key")), "x_saved": {p: bool(cfg.get(v[0])) for p, v in X_PROVIDERS.items()}, "aichixia_saved": bool(cfg.get("aichixia_api_key")), "aihubmix_saved": bool(cfg.get("aihubmix_api_key")), "literouter_saved": bool(cfg.get("literouter_api_key")),  "feedback_url": cfg.get("feedback_url", ""), "exa_key_saved": bool(exa_api_key(cfg)), "search_provider": cfg.get("search_provider", "auto"), "exa_type": cfg.get("exa_type", "lite"), "search_results": max_results(), "search_daily_limit": cfg.get("search_daily_limit", 100), "exa_today": exa_searches_today(), "auto_allow": bool(cfg.get("auto_allow")), "computer_control": bool(cfg.get("computer_control")) and computer_supported(), "computer_supported": computer_supported(), "max_agent_steps": int(cfg.get("max_agent_steps") or MAX_AGENT_STEPS), "workdir": get_workdir(cfg) if local else "", "default_workdir": BASE_DIR if local else ""})
         if p == '/api/models_status':
             tags = ollama_tags(); running = tags is not None
             used, total, _ = get_gpu_metrics()
@@ -3821,6 +4268,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_json({"error": "unauthorized"}, 401)
         if lvl == 'guest' and p not in PUBLIC_POST:
             return self.guest_post(p, post_data, gu)
+        if self.refuse_locked(p): return
         if p in LOCAL_ONLY_POST and not local:
             log("SEGURANCA", f"Rota {p} recusada para dispositivo remoto {self.client_address[0]}", COLOR_RED)
             return self.send_json({"error": "local_only"}, 403)
@@ -3853,6 +4301,45 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 
         if p == '/api/auth/login':
             return self.handle_login(data)
+        if p.startswith('/api/conta/'): return self.account_post(p, data)
+        if p == '/api/judge':   # o Lume Auto pergunta ao D3 que tipo de pedido e
+            k = (load_config().get("pollinations_api_key") or "").strip()
+            return self.send_json(lumedecide.judge(k, str(data.get("text") or "")) if k else {})
+        if p == '/api/pol_login':   # "Login with Pollinations": so no proprio PC (LOCAL_ONLY_POST)
+            try: return self.send_json(pol_login_start() if data.get("action") == "start" else pol_login_poll())
+            except (ValueError, OSError) as e: return self.send_json({"error": str(e)[:300]})
+        if p == '/api/sandbox':   # so no proprio PC (LOCAL_ONLY_POST)
+            a = str(data.get("action") or ""); cfg = load_config(); key = (cfg.get("pollinations_api_key") or "").strip()
+            perm = lambda: {"mode": cfg.get("sandbox_ai") or "none", "ids": cfg.get("sandbox_ai_ids") or []}
+            try:
+                if a == "perm":
+                    cfg["sandbox_ai"] = data.get("mode") if data.get("mode") in ("all", "some", "none") else "none"
+                    cfg["sandbox_ai_ids"] = [str(x) for x in data.get("ids") or [] if lumesandbox.ID_RE.match(str(x))][:100]
+                    save_config(cfg); log("SANDBOX", f"IA: {cfg['sandbox_ai']}", COLOR_CYAN); return self.send_json(perm())
+                if a == "list":
+                    try: return self.send_json({**perm(), "boxes": lumesandbox.list_boxes(key), "templates": lumesandbox.templates(key)})
+                    except ValueError as e: return self.send_json({**perm(), "error": str(e)})
+                log("SANDBOX", f"{a} {str(data.get('id') or data.get('template') or '')[:80]}", COLOR_CYAN)
+                if a == "create": return self.send_json({"ok": True, "id": lumesandbox.create(key, data.get("template"), data.get("name") or "").get("sandboxID")})
+                if a == "run": return self.send_json(lumesandbox.console(key, data.get("id"), data.get("command"), data.get("cwd") or ""))
+                return self.send_json(lumesandbox.action(key, data.get("id"), a))
+            except (ValueError, OSError) as e: return self.send_json({"error": str(e)[:400]})
+        if p == '/api/vm':   # so no proprio PC (LOCAL_ONLY_POST)
+            a, vid = str(data.get("action") or ""), data.get("id")
+            try:
+                if a == "list": return self.send_json(VMS.list())
+                log("VM", f"{a} {str(vid or data.get('name') or '')[:120]}", COLOR_CYAN)
+                if a == "create": return self.send_json(VMS.create(data))
+                if a == "configure": return self.send_json(VMS.configure(vid, data))
+                if a == "remove": return self.send_json(VMS.remove(vid))
+                return self.send_json(VMS.action(vid, a))
+            except (ValueError, OSError, subprocess.SubprocessError) as e: return self.send_json({"error": str(e)[:400]})
+        if p == '/api/opencode':   # so no proprio PC (LOCAL_ONLY_POST)
+            try:
+                if data.get("action") == "load": return self.send_json(lumeopencode.load_session(str(data.get("id") or ""), data.get("path"), bool(data.get("full"))))
+                return self.send_json(lumeopencode.list_sessions(data.get("path")))
+            except ValueError as e: return self.send_json({"error": str(e)})
+        if p in ('/api/guest/entrar', '/api/guest/recuperar'): return self.guest_password_login(p, data if isinstance(data, dict) else {})
         if p == '/api/account/login':
             name = str(data.get("name") or "").strip()
             if name and name != OWNER_NAME and not safe_account_name(name): return self.send_json({"error": "Nome invalido."}, 400)
@@ -3980,9 +4467,13 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 if k in data:
                     try: data[k] = max(lo, min(hi, int(data[k])))
                     except (TypeError, ValueError): return self.send_json({"error": "Opcao de pesquisa invalida."}, 400)
-            for k in ("max_agent_steps", "groq_api_key", "openrouter_api_key", "pollinations_api_key", "cloudflare_api_token", "cloudflare_account_id", "exa_api_key", "tomdacat_api_key", "vercel_api_key", "llm7_api_key", "aichixia_api_key", "aihubmix_api_key", "literouter_api_key", "aichixia_api_key_backup", "aihubmix_api_key_backup", "literouter_api_key_backup", "paxsenix_api_key", "paxsenix_api_key_backup", "voidai_api_key", "voidai_api_key_backup", "tokenreply_api_key", "tokenreply_api_key_backup", "groq_api_key_backup", "openrouter_api_key_backup", "pollinations_api_key_backup", "tomdacat_api_key_backup", "vercel_api_key_backup", "llm7_api_key_backup", "workdir", "search_provider", "exa_type", "search_results", "search_daily_limit", "auto_allow", "computer_control", "pol_show_paid", "pol_prompt_cache", "feedback_url", "feedback_key", *X_KEY_FIELDS):
-                if k in data: cfg[k] = bool(data[k]) if k in ("auto_allow", "computer_control", "pol_show_paid", "pol_prompt_cache") else data[k].strip() if k.endswith(("_key", "_token", "_id", "_backup", "_url")) else data[k]
+            for k in ("danger_ai", "exa_burn", "max_agent_steps", "groq_api_key", "openrouter_api_key", "pollinations_api_key", "cloudflare_api_token", "cloudflare_account_id", "exa_api_key", "tomdacat_api_key", "vercel_api_key", "llm7_api_key", "aichixia_api_key", "aihubmix_api_key", "literouter_api_key", "aichixia_api_key_backup", "aihubmix_api_key_backup", "literouter_api_key_backup", "paxsenix_api_key", "paxsenix_api_key_backup", "voidai_api_key", "voidai_api_key_backup", "tokenreply_api_key", "tokenreply_api_key_backup", "groq_api_key_backup", "openrouter_api_key_backup", "pollinations_api_key_backup", "tomdacat_api_key_backup", "vercel_api_key_backup", "llm7_api_key_backup", "workdir", "search_provider", "exa_type", "search_results", "search_daily_limit", "auto_allow", "computer_control", "pol_show_paid", "pol_prompt_cache", "unlock", "feedback_url", "feedback_key", *X_KEY_FIELDS):
+                if k in data: cfg[k] = bool(data[k]) if k in ("auto_allow", "computer_control", "danger_ai", "pol_show_paid", "pol_prompt_cache", "exa_burn") else [str(x) for x in data[k] if isinstance(x, str)][:40] if k == "unlock" and isinstance(data[k], list) else data[k].strip() if k.endswith(("_key", "_token", "_id", "_backup", "_url")) else data[k]
+            if "unlock" in data:   # a lista mudou: esquece as listas guardadas
+                for c in (_groq_cache, _vc_cache, _l7_cache, _tdc_cache, _or_cache, _cf_cache): c["t"] = 0
+                for c in _x_cache.values(): c[0] = 0
             save_config(cfg)
+            if lumemcp and "pollinations_api_key" in data and cfg.get("mcp_polli"): threading.Thread(target=lambda: lumemcp.sync(mcp_all(load_config())), daemon=True).start()
             secrets_sent = [k for k in ("aichixia_api_key", "aihubmix_api_key", "literouter_api_key", "aichixia_api_key_backup", "aihubmix_api_key_backup", "literouter_api_key_backup", "paxsenix_api_key", "paxsenix_api_key_backup", "voidai_api_key", "voidai_api_key_backup", "tokenreply_api_key", "tokenreply_api_key_backup", "groq_api_key_backup", "openrouter_api_key_backup", "pollinations_api_key_backup", "tomdacat_api_key_backup", "vercel_api_key_backup", "llm7_api_key_backup", "groq_api_key", "openrouter_api_key", "pollinations_api_key", "tomdacat_api_key", "vercel_api_key", "llm7_api_key", "cloudflare_api_token", "exa_api_key", *X_KEY_FIELDS) if k in data]
             log("CONFIG", "Configuracoes salvas (" + ", ".join([k for k in data if k not in secrets_sent] + [f"chave {k.split('_')[0]}" for k in secrets_sent]) + ")", COLOR_GREEN)
             return self.send_json({"ok": True})
@@ -4039,6 +4530,23 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             try: os.startfile(_t)
             except AttributeError: subprocess.Popen(["xdg-open", _t])
             return self.send_json({"ok": True})
+        if p == '/api/terminal':   # so a janela do proprio PC (nem o link de dono de outro aparelho): roda comandos de verdade
+            if not self.is_desktop(): return self.send_json({"error": "O terminal só funciona na janela do próprio PC."}, 403)
+            return self.send_json(*run_terminal(data.get("cmd"), data.get("cwd")))
+        if p == '/api/files':   # aba Arquivos: so a janela do proprio PC, so dentro da pasta de trabalho
+            if not self.is_desktop(): return self.send_json({"error": "Os arquivos só aparecem na janela do próprio PC."}, 403)
+            return self.send_json(*browse_files(data.get("path")))
+        if p == '/api/notify':   # notificacao do sistema, pedida pela janela do proprio PC
+            if not self.is_desktop(): return self.send_json({"error": "So no proprio PC."}, 403)
+            return self.send_json(*system_notify(data.get("title"), data.get("body")))
+        if p == '/api/claude_tool':   # botoes do tema Claude (full): terminal, pasta, navegador e alteracoes do git
+            return self.send_json(*claude_tool(data.get("what"), data.get("file"), data.get("url")))
+        if p == '/api/mcp_polli':   # liga/desliga os servidores MCP do Pollinations
+            if not lumemcp: return self.send_json({"error": "MCP indisponivel."}, 400)
+            cfg = load_config(); ids = [i for i in (data.get("ids") or []) if i in {x[0] for x in lumemcp.POLLI}]
+            if ids and not cfg.get("pollinations_api_key"): return self.send_json({"error": "Salve a chave do Pollinations em Chaves de API primeiro."}, 400)
+            cfg["mcp_polli"] = ids; save_config(cfg); lumemcp.sync(mcp_all(cfg), wait=True)
+            return self.send_json({"ok": True, "polli": lumemcp.polli_state(ids, cfg.get("pollinations_api_key"))})
         if p == '/api/mcp_auto':
             cfg = load_config(); cfg["mcp_auto_allow"] = bool(data.get("on")); save_config(cfg)
             return self.send_json({"ok": True, "auto": cfg["mcp_auto_allow"]})
@@ -4048,7 +4556,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e: return self.send_json({"error": str(e)}, 400)
             cfg = load_config(); cfg["mcp_servers"] = new; save_config(cfg)
             if data.get("restart"): lumemcp.stop_all()
-            lumemcp.sync(new, wait=True)
+            lumemcp.sync(mcp_all({**load_config(), "mcp_servers": new}), wait=True, interactive=True)
             return self.send_json({"ok": True, "json": lumemcp.to_json(new), "status": lumemcp.status(new)})
         if p == '/api/update_apply':
             return self.send_json(apply_update())
@@ -4063,10 +4571,6 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             if data.get("quick_style") in QUICK_STYLES: cfg["quick_style"] = data["quick_style"]; save_config(cfg); quick_style_apply()
             if "browser_ai" in data: cfg["browser_ai"] = bool(data["browser_ai"]); save_config(cfg)
             if "quick_hotkey" in data: cfg["quick_hotkey"] = bool(data["quick_hotkey"]); save_config(cfg)
-            if "pet_desktop" in data: cfg["pet_desktop"] = bool(data["pet_desktop"]); save_config(cfg)
-            if "pet_size" in data: cfg["pet_size"] = max(50, min(400, int(data["pet_size"]))); save_config(cfg)
-            if "pet_snap" in data: cfg["pet_snap"] = bool(data["pet_snap"]); save_config(cfg)
-            if data.get("pet_reset"): PET["reset"] = True
             if "quick_sel_hotkey" in data: cfg["quick_sel_hotkey"] = bool(data["quick_sel_hotkey"]); save_config(cfg)
             if "log_share" in data: cfg["log_share"] = bool(data["log_share"]); save_config(cfg); _LS["t"] = 0.0
             if "log_full" in data:
@@ -4111,6 +4615,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             if not re.match(r'^https?://', url, re.I): return self.send_json({"error": "url invalida"}, 400)
             webbrowser.open(url); return self.send_json({"ok": True})
 
+        if p == '/api/answer_question':
+            fn = pending_question["resolve"]
+            if fn: fn(data.get("id"), data.get("answers"))
+            return self.send_json({"ok": bool(fn)})
         if p == '/api/resolve_pending':
             approved = data.get("approved", False)
             log("PERMISSAO", "Aprovado pelo usuario" if approved else "Negado pelo usuario", COLOR_GREEN if approved else COLOR_RED)
@@ -4183,7 +4691,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p == '/api/panel_models':   # a interface avisa quais modelos ela mostra (nome bonito, provedor, tipo): o painel da extensao lista os mesmos
             try: lst = json.loads(post_data or b"{}").get("models", [])
             except ValueError: return self.send_json({"error": "json invalido"}, 400)
-            clean = [{"id": str(m.get("id"))[:160], "name": str(m.get("name") or m.get("id"))[:80], "prov": str(m.get("prov") or "").strip(" ·")[:40], "kind": str(m.get("kind") or "")[:8], "vision": bool(m.get("vision")), "other": bool(m.get("other"))} for m in lst[:800] if isinstance(m, dict) and m.get("id")]
+            clean = [{"id": str(m.get("id"))[:160], "name": str(m.get("name") or m.get("id"))[:80], "prov": str(m.get("prov") or "").strip(" ·")[:40], "kind": str(m.get("kind") or "")[:8], "vision": bool(m.get("vision")), "other": bool(m.get("other")), "price": str(m.get("price") or "")[:8], "cost": str(m.get("cost") or "")[:40]} for m in lst[:800] if isinstance(m, dict) and m.get("id")]
             _write_json(PANEL_MODELS_FILE, {"models": clean})
             return self.send_json({"ok": True, "n": len(clean)})
 
@@ -4207,17 +4715,22 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         recent = [t for t in login_recent_fails if now - t < 600]
         try:
             if p == '/api/guest/code': uid, tok = guests.login_with_code(data.get("name"), data.get("code"), ip, self.headers.get('User-Agent'))
-            else: uid, tok = guests.register(data.get("name"), ip, self.headers.get('User-Agent'), data.get("invite"))
+            else:
+                AUTH.validate(data.get("password"))   # antes de criar a conta
+                uid, tok = guests.register(data.get("name"), ip, self.headers.get('User-Agent'), data.get("invite"))
+        except lumeauth.AuthError as e: return self.auth_fail(e)
         except ValueError as e:
             msg, code = self.GUEST_ERRORS.get(str(e), ("Nao foi possivel criar a conta.", 400))
             if str(e) == "code": login_recent_fails.append(now)
             return self.send_json({"error": str(e), "message": msg}, code)
         log("AMIGOS", f"Conta {'conectada' if p.endswith('code') else 'criada'}: {guests.data['users'][uid]['name']} ({ip})", COLOR_GREEN)
-        return self.send_json({"ok": True, "name": guests.data["users"][uid]["name"]}, headers=self.guest_cookie(tok))
+        extra = {} if p.endswith('code') else {"code": AUTH.set_password("guest:" + uid, data.get("password"))}   # codigo de recuperacao: aparece uma vez
+        return self.send_json({"ok": True, "name": guests.data["users"][uid]["name"], **extra}, headers=self.guest_cookie(tok))
 
     def guest_get(self, p, gu):
         uid, u = gu; on, why = guests.state(u)
         if not on: return self.send_json({"error": "disabled", "reason": why, "message": u.get("message") or guests.settings.get("shutdown_msg", "")}, 403)
+        if p == '/api/conta': return self.account_status()
         if p == '/api/history': return self.send_json(_read_json(guests.history_file(uid), {}))
         if p == '/api/state': return self.send_json({"memories": _read_json(guests.state_file(uid), {}).get("memories", [])})
         if p == '/api/models_status':
@@ -4242,6 +4755,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         try: data = json.loads(post_data or b'{}')
         except ValueError: return self.send_json({"error": "json invalido"}, 400)
         pol = guests.policy(u)
+        if p.startswith('/api/conta/'): return self.account_post(p, data, gu)
         if p == '/api/chat': return self.handle_chat(data, False, guest=gu)
         if p == '/api/history':
             if len(post_data) > 55 * 1024 * 1024: return self.send_json({"error": "Historico grande demais."}, 413)
@@ -4314,7 +4828,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             elif a == "enable": guests.enable_user(uid)
             elif a == "kick":
                 with guests.lock: u["tokens"] = {}; guests._reindex(); guests.save()
-            elif a == "delete": guests.delete(uid)
+            elif a == "delete": guests.delete(uid); AUTH.remove("guest:" + uid, force=True)
+            elif a == "reset_password":   # o amigo esqueceu a senha e o codigo: zera, desconecta tudo e entrega um codigo de acesso
+                AUTH.remove("guest:" + uid, force=True); guests.keep_token(uid, "")
+                log("AMIGOS", f"Senha zerada: {u['name']}", COLOR_YELLOW); return self.send_json({"ok": True, "code": guests.new_code(uid)})
             elif a == "code": return self.send_json({"ok": True, "code": guests.new_code(uid)})
             elif a == "message":
                 with guests.lock: u["message"] = msg; guests.save()
@@ -4467,6 +4984,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         think = bool(req_json.get("think"))
         num_ctx = req_json.get("num_ctx")
         workdir = get_workdir(cfg)
+        if req_json.get("workdir") and self.is_desktop() and os.path.isdir(str(req_json["workdir"])): workdir = os.path.abspath(str(req_json["workdir"]))
         n_images = sum(len(m.get("images", [])) for m in messages)
         if cfg.get("log_full"): log("USUARIO", next((m["content"] for m in reversed(messages) if m.get("role") == "user"), ""), COLOR_YELLOW)
         log("CHAT", f"modelo={model} modo={'agente' if agent else 'chat'} mensagens={len(messages)} imagens={n_images} contexto={num_ctx or 'padrao'} pensar={think} web={bool(req_json.get('search_web'))}" + ("" if local else f" origem={self.client_address[0]}"), COLOR_CYAN)
@@ -4606,9 +5124,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                         if _md and load_config().get("mcp_auto_allow"):   # "aceitar sozinho" ligado no painel MCP: roda sem perguntar
                             auto = True; log("PERMISSAO", f"MCP permitido sozinho: {describe_tool(tool_name, tool_args)}", COLOR_YELLOW)
                     if needs_permission(tool_name) and not comp and not is_mcp and load_config().get("auto_allow"):   # "permitir sozinho": roda sem perguntar, exceto o que e perigoso (esse e bloqueado)
-                        blocked = dangerous_reason(tool_name, tool_args); auto = not blocked
+                        blocked = dangerous_reason(tool_name, tool_args); auto = not blocked and not pergunta_mesmo_no_automatico(tool_name, tool_args)
                         if blocked: log("PERMISSAO", f"Bloqueado ({blocked}): {describe_tool(tool_name, tool_args)}", COLOR_RED)
-                        else: log("PERMISSAO", f"Permitido sozinho: {describe_tool(tool_name, tool_args)}", COLOR_YELLOW)
+                        elif auto: log("PERMISSAO", f"Permitido sozinho: {describe_tool(tool_name, tool_args)}", COLOR_YELLOW)
                     if comp and not web_denied and time.time() < _comp["grant"]: auto = True   # o dono ja liberou o controle nesta sessao (10 min, renova a cada uso)
                     if needs_permission(tool_name) and not auto and not blocked and not web_denied:
                         status("Aguardando permissão")
@@ -4636,6 +5154,14 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                         if _img: shot_imgs.extend(_img if isinstance(_img, list) else [_img])
                         _nt = vcomp.pop_note() if vcomp else {}
                         if _nt.get("pt"): send(L("\n\n[" + _nt["pt"] + "]\n\n", "\n\n[" + _nt["en"] + "]\n\n"))   # aviso leve: "A IA tentou X, mas so achou Y; tirando print de Y..."
+                    elif tool_name == "schedule_task":   # ja passou pela permissao: a tela guarda a tarefa
+                        if str(tool_args.get("instructions") or "").strip():
+                            emit({"task": {k: tool_args.get(k) for k in ("name", "instructions", "repeat", "time", "at")}}); result = L("Tarefa agendada criada.", "Scheduled task created.")
+                        else: result = L("Erro: faltam as instrucoes da tarefa.", "Error: the task instructions are missing.")
+                    elif tool_name in lumesandbox.AI_TOOLS: result = lumesandbox.ai_tool(load_config(), tool_name, tool_args)
+                    elif tool_name == "ask_user":
+                        status("Aguardando sua resposta")
+                        result = ask_user_questions(tool_args.get("questions"), stopped, lang) if local else L("Erro: perguntas so funcionam no PC do dono.", "Error: questions only work on the owner PC.")
                     elif tool_name == "search_web":   # emite as fontes para a interface mostrar os cartoes
                         results, src = search_web_results(tool_args.get("query", ""), n=tool_args.get("results") or tool_args.get("num_results") or tool_args.get("max_results"))
                         result = format_search(results, src) if results else SEARCH_UNAVAILABLE
@@ -4699,7 +5225,7 @@ def start_server():
     handler = functools.partial(AppHandler, directory=RES_DIR)
     host = "0.0.0.0" if load_config().get("remote_enabled") and not OWNER_ONLY else "127.0.0.1"
     srv = None
-    tries = 60 if HANDOFF else 8   # no reinicio sem sumir o app antigo ainda segura a porta ate o novo avisar que esta pronto
+    tries = 300 if HANDOFF else 8   # no reinicio sem sumir o app antigo ainda segura a porta ate o novo avisar que esta pronto
     for attempt in range(tries):   # na troca de modo o socket antigo pode demorar um instante para liberar a porta
         try:
             srv = ThreadingServer((host, PORT), handler); break
@@ -4707,7 +5233,7 @@ def start_server():
             if attempt == tries - 1:
                 log("SERVIDOR", f"Nao foi possivel usar a porta {PORT}: {e}. Ja tem outra copia aberta?", COLOR_RED)
                 return
-            time.sleep(0.5)
+            time.sleep(0.1 if HANDOFF else 0.5)
     httpd = srv
     if host == "0.0.0.0" and tls is not None and tls.HAS_CRYPTO:
         try: srv.sniff_context = tls.server_context(CERTS_DIR, lan_ips())
@@ -4956,7 +5482,9 @@ def browser_install(exe_choice=None):
 
 UPDATED_AT = time.time() if "--updated" in sys.argv else 0.0   # este processo nasceu de uma atualizacao automatica (a interface mostra "Lume atualizado")
 HANDOFF = "--handoff" in sys.argv   # este processo e o app NOVO de um reinicio: espera o antigo liberar a porta e abre a janela no mesmo lugar
-def _hf(name): return os.path.join(tempfile.gettempdir(), "lume-handoff-" + name)
+_HANDOFF_ID = {"id": os.environ.get("LUME_HANDOFF_ID", "")}   # um por reinicio: o app novo recebe o do antigo
+def _hf(name): return os.path.join(tempfile.gettempdir(), "lume-handoff-" + (_HANDOFF_ID["id"] + "-" if _HANDOFF_ID["id"] else "") + name)
+_restarting = {"since": 0.0, "child": None}   # so um reinicio de cada vez
 def _my_hwnd(title):
     """A janela com esse titulo que pertence a ESTE processo (outra copia do Lume aberta nao atrapalha)."""
     u = ctypes.windll.user32; found = []; pid = os.getpid()
@@ -4990,14 +5518,14 @@ def handoff_geometry():
 def _handoff_wait():
     """App ANTIGO: quando o novo avisa que esta pronto, solta as portas (a janela fica, com o aviso) e so fecha quando a janela nova ja apareceu. Se o novo nao vier, volta ao normal."""
     t0 = time.time()
-    while time.time() - t0 < 45 and not os.path.exists(_hf("ready")): time.sleep(0.2)
+    while time.time() - t0 < 45 and not os.path.exists(_hf("ready")): time.sleep(0.05)
     if not os.path.exists(_hf("ready")): log("ATUALIZACAO", "O app novo nao abriu a tempo; continuo neste.", COLOR_RED); _handoff_cancel(); return
     for s in (https_httpd, httpd):
         try:
             if s: s.shutdown()
         except Exception: pass
     t1 = time.time()
-    while time.time() - t1 < 40 and not os.path.exists(_hf("shown")): time.sleep(0.2)
+    while time.time() - t1 < 40 and not os.path.exists(_hf("shown")): time.sleep(0.05)
     if os.path.exists(_hf("shown")):
         try: set_terminal(False)   # .exe com "iniciar com o terminal": fecha o terminal do app antigo (o novo abriu o dele)
         except Exception: pass
@@ -5005,16 +5533,25 @@ def _handoff_wait():
     log("ATUALIZACAO", "A janela nova nao apareceu; religando este app.", COLOR_RED)
     threading.Thread(target=start_server, daemon=True).start(); time.sleep(1.5); _handoff_cancel()
 def _handoff_cancel():
+    filho = _restarting["child"]
+    if filho and filho.poll() is None:   # o app novo falhou: fecha ele, para nunca sobrarem duas janelas
+        try: filho.terminate()
+        except OSError: pass
+    _restarting["child"] = None; DEV_PENDING["on"] = False   # nao pergunta de novo sozinho
     try: window_api._window.evaluate_js("(document.getElementById('lume-restart')||{remove(){}}).remove(); location.reload()")
     except Exception: pass
 
 def restart_app(notify=False):
     """Reinicia o Lume sem a janela sumir: abre o app novo por tras, no mesmo lugar, e so entao fecha este. notify: mostra o aviso na tela (atualizacao)."""
+    if _restarting["since"] and time.time() - _restarting["since"] < 120:
+        log("ATUALIZACAO", "Ja ha um reinicio em andamento; ignorei o pedido.", COLOR_YELLOW); return
+    _restarting["since"] = time.time(); _restarting["child"] = None; DEV_PENDING["on"] = False
+    _HANDOFF_ID["id"] = f"{os.getpid()}-{int(time.time() * 1000)}"
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     if not FROZEN: flags = 0   # rodando do codigo (run.bat): o app novo herda ESTE terminal, entao o log continua na mesma janela e ela fecha junto com o app novo (antes o terminal antigo ficava parado)
     if notify:
         try:
-            if window_api and window_api._window: window_api._window.evaluate_js("window.lumeRestarting && lumeRestarting()"); time.sleep(0.9)   # um instante para a tela de aviso aparecer
+            if window_api and window_api._window: window_api._window.evaluate_js("window.lumeRestarting && lumeRestarting()"); time.sleep(0.3)   # um instante para a tela de aviso aparecer
         except Exception: pass
     for n in ("ready", "shown"):
         try: os.remove(_hf(n))
@@ -5026,12 +5563,12 @@ def restart_app(notify=False):
     if swap: subprocess.Popen(["cmd", "/c", pending_update["cmd"]], creationflags=flags)
     else:
         args = ([sys.executable] if FROZEN else [sys.executable, "app.py"]) + ["--handoff"] + (["--updated"] if notify else [])
-        subprocess.Popen(args, cwd=BASE_DIR, creationflags=flags)
+        _restarting["child"] = subprocess.Popen(args, cwd=BASE_DIR, creationflags=flags, env=dict(os.environ, LUME_HANDOFF_ID=_HANDOFF_ID["id"]))
         threading.Thread(target=_handoff_wait, daemon=True).start(); return
     if window_api and window_api._window: window_api._window.destroy()
 
 # ---------------------------------------------------------------- atualizar sozinho quando os arquivos do programa mudam (so rodando do codigo-fonte, nao no .exe)
-DEV_PY = ("app.py", "lumemcp.py", "lumebrowser.py", "vcomp.py", "tls.py", "guests.py")
+DEV_PY = ("app.py", "lumemcp.py", "lumemcp_oauth.py", "lumebrowser.py", "vcomp.py", "tls.py", "guests.py", "lumeauth.py", "lumeopencode.py", "lume_ssh.py", "lumevm.py", "lumesandbox.py", "lumedecide.py", "lumesnap.py")
 def _dev_files():
     py = [os.path.join(RES_DIR, f) for f in DEV_PY if os.path.isfile(os.path.join(RES_DIR, f))]
     ui = [os.path.join(RES_DIR, "index.html")] + [os.path.join(RES_DIR, "libs", f) for f in (os.listdir(os.path.join(RES_DIR, "libs")) if os.path.isdir(os.path.join(RES_DIR, "libs")) else []) if f.endswith((".js", ".css"))]
@@ -5048,7 +5585,7 @@ def ui_rev():
     """Identifica a versao da interface (index.html + libs): muda quando um desses arquivos muda."""
     return hashlib.md5(repr(_sig(_dev_files()[1])).encode()).hexdigest()[:12]
 DEV_PENDING = {"on": False}   # um .py mudou e esta pronto: a interface mostra "Atualizar agora / Deixar para depois"
-def dev_watch_loop(poll=2.0, stable=2.5, restart=None):
+def dev_watch_loop(poll=0.5, stable=1.0, restart=None):
     """Se um arquivo .py mudar (e compilar), reinicia o Lume quando nao houver resposta em andamento nem permissao pendente."""
     restart = restart or None; py0 = _sig(_dev_files()[0]); changed_at = 0.0; last = py0
     while True:
@@ -5190,7 +5727,7 @@ def app_options():
     cfg = load_config()
     _hw = cfg.get("hw_accel", "auto"); _hw = _hw if _hw in HW_MODES else "auto"
     return {"frozen": FROZEN, "start_with_terminal": bool(cfg.get("start_with_terminal")), "terminal_open": terminal_is_open(), "start_with_windows": autostart_get(), "remote_enabled": bool(cfg.get("remote_enabled")),
-            "tray": bool(cfg.get("tray_enabled")), "tray_available": tray_available(), "auto_update_models": bool(cfg.get("auto_update_models")), "log_full": bool(cfg.get("log_full")), "log_share": bool(cfg.get("log_share")), "feedback_set": bool(str(cfg.get("feedback_url") or "").strip()), "quick_hotkey": bool(cfg.get("quick_hotkey", True)), "pet_desktop": bool(cfg.get("pet_desktop", False)), "pet_size": int(cfg.get("pet_size", 200)), "pet_snap": bool(cfg.get("pet_snap", True)), "pet_available": sys.platform == "win32", "quick_sel_hotkey": bool(cfg.get("quick_sel_hotkey", True)), "browser_ai": bool(cfg.get("browser_ai", True)), "browser_ext": (lumebrowser.info() if lumebrowser else {}), "browser_ext_dir": os.path.join(RES_DIR, "browser-extension"), "quick_style": cfg.get("quick_style", "mica"), "quick_available": sys.platform == "win32",
+            "tray": bool(cfg.get("tray_enabled")), "tray_available": tray_available(), "auto_update_models": bool(cfg.get("auto_update_models")), "log_full": bool(cfg.get("log_full")), "log_share": bool(cfg.get("log_share")), "feedback_set": bool(str(cfg.get("feedback_url") or "").strip()), "quick_hotkey": bool(cfg.get("quick_hotkey", True)), "quick_sel_hotkey": bool(cfg.get("quick_sel_hotkey", True)), "browser_ai": bool(cfg.get("browser_ai", True)), "browser_ext": (lumebrowser.info() if lumebrowser else {}), "browser_ext_dir": os.path.join(RES_DIR, "browser-extension"), "quick_style": cfg.get("quick_style", "mica"), "quick_available": sys.platform == "win32" and quick_unlocked(),
             "hw_accel": _hw, "hw_accel_auto": hw_accel_decide("auto"), "gpu_names": gpu_names(), "auto_reload": bool(cfg.get("auto_reload", True)), "dev": not FROZEN,
             "version": VERSION, "platform": platform.platform(), "python": sys.version.split()[0], "data_dir": BASE_DIR, "has_log": os.path.exists(os.path.join(BASE_DIR, "lume.log")),
             "models_updated_at": cfg.get("models_updated_at", 0), "model_update": dict(model_update_state)}
@@ -5320,7 +5857,7 @@ def tray_show():
     except Exception as e: log("BANDEJA", f"Nao consegui mostrar a janela: {e}", COLOR_YELLOW)
 
 def quit_app():
-    """Fechar de verdade. O pet e a caixinha (Alt+Espaco) sao janelas escondidas e o pywebview so termina quando TODAS fecham: destruir so a principal fazia a interface sumir e o programa (e o terminal) continuar vivo. Aqui fecha todas e, se mesmo assim o processo nao sair, forca depois de 8 s."""
+    """Fechar de verdade. A caixinha (Alt+Espaco) e uma janela escondida e o pywebview so termina quando TODAS fecham: destruir so a principal fazia a interface sumir e o programa (e o terminal) continuar vivo. Aqui fecha todas e, se mesmo assim o processo nao sair, forca depois de 8 s."""
     tray_stop()
     def _force():
         time.sleep(8)
@@ -5375,12 +5912,35 @@ class WindowApi:
         win = self._window
         if (int(w), int(h)) != (win.width, win.height): win.resize(int(w), int(h))
         if (int(x), int(y)) != (win.x, win.y): win.move(int(x), int(y))
+    def enable_snap(self):
+        """Liga o encaixe do Windows (arrastar para as bordas, Win+setas). A interface chama uma vez ao abrir."""
+        if sys.platform != "win32": return False
+        try:
+            hwnd = _my_hwnd(WINDOW_TITLE); done = []
+            if not hwnd: return False
+            self._on_ui(lambda: done.append(lumesnap.enable(hwnd)), wait=True)
+            return bool(done and done[0])
+        except Exception as e:
+            log("JANELA", f"Nao deu para ligar o encaixe do Windows: {e}", COLOR_YELLOW); return False
+    def _on_ui(self, fn, wait=False):
+        from System import Action
+        form = self._window.native
+        (form.Invoke if wait else form.BeginInvoke)(Action(fn))
+    def start_drag(self):
+        hwnd = _my_hwnd(WINDOW_TITLE)
+        if hwnd and lumesnap.enabled(hwnd): self._on_ui(lambda: lumesnap.start_drag(hwnd))
+    def is_maximized(self):
+        hwnd = _my_hwnd(WINDOW_TITLE) if sys.platform == "win32" else 0
+        if hwnd and lumesnap.enabled(hwnd): self._maximized = lumesnap.is_maximized(hwnd)
+        return self._maximized
     def toggle_maximize(self):
-        """Maximiza na area de trabalho (sem cobrir a barra de tarefas) e anima a troca de tamanho."""
+        """Maximiza na area de trabalho (sem cobrir a barra de tarefas). A troca e de uma vez: redimensionar em passos fazia a pagina engasgar; a animacao e a da interface."""
         try:
             u = ctypes.windll.user32
             hwnd = u.FindWindowW(None, WINDOW_TITLE)
             if not hwnd: raise OSError("janela nao encontrada")
+            if lumesnap.enabled(hwnd):
+                self._maximized = lumesnap.toggle_maximize(hwnd); return self._maximized
             r = wintypes.RECT(); u.GetWindowRect(hwnd, ctypes.byref(r))
             cur = (r.left, r.top, r.right - r.left, r.bottom - r.top)
             if not self._maximized:
@@ -5391,12 +5951,7 @@ class WindowApi:
                 w = mi.rcWork; target = (w.left, w.top, w.right - w.left, w.bottom - w.top)
             else:
                 target = getattr(self, "_restore", (cur[0] + 60, cur[1] + 40, 1100, 800))
-            steps = 14
-            for i in range(1, steps + 1):
-                k = 1 - (1 - i / steps) ** 3   # comeca rapido e freia no fim
-                x, y, wd, ht = (round(cur[j] + (target[j] - cur[j]) * k) for j in range(4))
-                u.SetWindowPos(hwnd, 0, x, y, wd, ht, 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE
-                time.sleep(0.011)
+            u.SetWindowPos(hwnd, 0, *(int(v) for v in target), 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE
         except Exception as e:
             log("JANELA", f"Maximizar com animacao falhou ({e}); usando o modo padrao.", COLOR_YELLOW)
             if self._maximized: self._window.restore()
@@ -5587,8 +6142,12 @@ def quick_hotkey_loop():
                 threading.Thread(target=quick_toggle, daemon=True).start()   # fora do laco do atalho: uma chamada lenta nao pode travar o proximo Alt+Espaco
         time.sleep(0.05)
 
+def quick_unlocked():
+    """O Lume Rapido (caixinha do Alt+Espaco) esta TRANCADO a pedido do dono (estava com muitos bugs). Para religar: "quick_unlocked": true no config.json, ou a variavel LUME_QUICK=1."""
+    return bool(_env("QUICK") or load_config().get("quick_unlocked"))
+
 def quick_setup():
-    if sys.platform != "win32": return
+    if sys.platform != "win32" or not quick_unlocked(): return
     try:
         w = webview.create_window(QUICK_TITLE, f"http://127.0.0.1:{PORT}/quick", width=QUICK_W, height=86, frameless=True, on_top=True, hidden=True, easy_drag=False, transparent=True, js_api=QuickApi())
         def _loaded():   # o pywebview as vezes mostra a janela mesmo criada escondida
@@ -5599,146 +6158,6 @@ def quick_setup():
         w.events.loaded += _loaded
         QUICK["win"] = w; threading.Thread(target=quick_hotkey_loop, daemon=True).start()
     except Exception as e: log("RAPIDO", f"Caixinha Alt+Espaco indisponivel: {e}", COLOR_YELLOW)
-
-
-# ---------------------------------------------------------------- pet na area de trabalho: o mascote numa janela transparente que da para jogar (quica nas bordas como uma gelatina)
-PET = {"win": None, "reset": False, "hit": [], "state": None}
-PET_TITLE = "Lume Pet"
-def _pet_hwnd(): return ctypes.windll.user32.FindWindowW(None, PET_TITLE)
-def pet_geometry(cfg=None):
-    """(tamanho do bonequinho S, tamanho da janela W): a janela e maior para sobrar espaco quando ele estica ao voar."""
-    pct = int((cfg or load_config()).get("pet_size", 200)); S = max(40, round(80 * pct / 100)); return S, round(S * 1.4)
-
-def pet_style(w):
-    """Janela do pet: sem fundo (vidro do DWM + preto = transparente), fora da barra de tarefas e que nao rouba o foco."""
-    try:
-        hw = _pet_hwnd()
-        if not hw: return
-        quick_backcolor(w); dwm = ctypes.windll.dwmapi; u = ctypes.windll.user32
-        dwm.DwmSetWindowAttribute(hw, 33, ctypes.byref(ctypes.c_int(1)), 4)   # sem cantos arredondados
-        dwm.DwmSetWindowAttribute(hw, 38, ctypes.byref(ctypes.c_int(1)), 4)   # sem efeito de fundo
-        dwm.DwmExtendFrameIntoClientArea(hw, ctypes.byref((ctypes.c_int * 4)(-1, -1, -1, -1)))
-        ex = u.GetWindowLongW(hw, -20); u.SetWindowLongW(hw, -20, ex | 0x80 | 0x08000000)   # TOOLWINDOW (sem botao na barra) | NOACTIVATE (nao pega o foco)
-    except Exception as e: log("PET", f"estilo: {e}", COLOR_YELLOW)
-
-def pet_region(S, W):
-    """So o circulo (um pouco maior, para a gelatina esticar) recebe cliques; os cantos da janela deixam o clique passar."""
-    try:
-        hw = _pet_hwnd()
-        if not hw: return
-        d = round(S * 1.3); o = (W - d) // 2
-        rgn = ctypes.windll.gdi32.CreateEllipticRgn(o, o, o + d, o + d); ctypes.windll.user32.SetWindowRgn(hw, rgn, True)
-    except Exception: pass
-
-def pet_js(code):
-    """Roda JS na janela do pet sem travar a fisica (o pywebview espera a resposta da pagina)."""
-    w = PET["win"]
-    if not w: return
-    threading.Thread(target=lambda: _pet_eval(w, code), daemon=True).start()
-def _pet_eval(w, code):
-    try: w.evaluate_js(code)
-    except Exception: pass
-
-def pet_loop():
-    """A fisica do pet (60 quadros por segundo): segura com o mouse, joga, quica nas bordas da area de trabalho com gravidade, e grudar na borda."""
-    u = ctypes.windll.user32; pt = wintypes.POINT(); cfg = load_config(); cfg_t = 0.0
-    class MI(ctypes.Structure): _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-    def work_area(x, y):
-        mi = MI(); mi.cbSize = ctypes.sizeof(mi); u.GetMonitorInfoW(u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2), ctypes.byref(mi)); return mi.rcWork
-    x = y = 0.0; vx = vy = 0.0; shown = False; placed = False; S, W = pet_geometry(cfg); drag = None; down_prev = False; snapped = 0   # snapped: -1 esquerda, 1 direita
-    hist = []; last = time.perf_counter(); sent = 0.0; saved_pos = None; saved_t = 0.0; hover = [0.0, 0]; GRAV = 1800.0; REST = 0.74
-    def put(nx, ny, size=None):
-        hw = _pet_hwnd()
-        if hw: u.SetWindowPos(hw, ctypes.c_void_p(-1), int(nx), int(ny), int(size or W), int(size or W), 0x0010 | (0 if size else 0x0001))   # TOPMOST, sem ativar
-    while True:
-        time.sleep(0.012); now = time.perf_counter(); dt = min(0.05, now - last); last = now
-        if now - cfg_t > 1.0: cfg = load_config(); cfg_t = now
-        want = bool(cfg.get("pet_desktop")) and PET["win"] is not None
-        hw = _pet_hwnd()
-        if not want or not hw:
-            if shown and PET["win"]:
-                try: PET["win"].hide()
-                except Exception: pass
-                shown = False
-            time.sleep(0.15); continue
-        nS, nW = pet_geometry(cfg)
-        if not shown:   # ligou agora: mostra (no lugar de antes, ou no canto de baixo)
-            S, W = nS, nW
-            try: PET["win"].show()
-            except Exception: pass
-            pet_style(PET["win"]); shown = True
-            pos = cfg.get("pet_pos")
-            if isinstance(pos, list) and len(pos) == 2: x, y = float(pos[0]), float(pos[1])
-            else: PET["reset"] = True
-            vx = vy = 0.0; snapped = 0; placed = False; put(x, y, W); pet_region(S, W); pet_js(f"petSize({S})")
-        if nS != S:   # mudou o tamanho nas configuracoes
-            cx, cy = x + W / 2, y + W / 2; S, W = nS, nW; x, y = cx - W / 2, cy - W / 2; put(x, y, W); pet_region(S, W); pet_js(f"petSize({S})")
-        u.GetCursorPos(ctypes.byref(pt)); px, py = pt.x, pt.y; down = bool(u.GetAsyncKeyState(0x01) & 0x8000)
-        wa = work_area(x + W / 2, y + W / 2); pad = (W - S) / 2
-        if PET["reset"]:   # "Resetar posicao": canto de baixo, a direita, do monitor onde esta o mouse
-            PET["reset"] = False; wa = work_area(px, py); x = wa.right - W + pad - 24; y = wa.bottom - W + pad - 24; vx = vy = 0.0; snapped = 0; drag = None; put(x, y)
-        cxp, cyp = x + W / 2, y + W / 2; over = math.hypot(px - cxp, py - cyp) <= S / 2
-        if down and not down_prev and over and drag is None:   # pegou o pet
-            drag = {"ox": px - x, "oy": py - y, "t0": now, "p0": (px, py), "moved": False}; hist = []; vx = vy = 0.0
-            if snapped: snapped = 0; pet_js("petSnap(0)")
-        down_prev = down
-        if drag is not None:
-            if down:
-                if not drag["moved"] and math.hypot(px - drag["p0"][0], py - drag["p0"][1]) > 5: drag["moved"] = True
-                if drag["moved"]:
-                    x, y = px - drag["ox"], py - drag["oy"]; put(x, y); hist.append((now, px, py)); hist = [h for h in hist if now - h[0] < 0.12]
-            else:   # soltou: clique (pulinho) ou arremesso
-                d = drag; drag = None
-                if not d["moved"] and now - d["t0"] < 0.4: vy = -520.0; pet_js("petClick()")
-                elif len(hist) >= 2 and now - hist[-1][0] < 0.08:
-                    dtv = max(0.016, hist[-1][0] - hist[0][0]); vx = (hist[-1][1] - hist[0][1]) / dtv; vy = (hist[-1][2] - hist[0][2]) / dtv
-                    sp = math.hypot(vx, vy)
-                    if sp > 4200: vx, vy = vx * 4200 / sp, vy * 4200 / sp
-                if cfg.get("pet_snap", True) and math.hypot(vx, vy) < 500:   # grudar na borda: solta perto da esquerda/direita, devagar
-                    if cxp - wa.left < S * 0.7: snapped = -1
-                    elif wa.right - cxp < S * 0.7: snapped = 1
-                    if snapped: vx = vy = 0.0; pet_js(f"petSnap({snapped})")
-        elif snapped:
-            x = (wa.left - pad - S * 0.45) if snapped < 0 else (wa.right - W + pad + S * 0.45); put(x, y)
-        else:   # fisica livre: gravidade, quicar nas bordas (gelatina) e parar no chao
-            vy += GRAV * dt; x += vx * dt; y += vy * dt; sp0 = math.hypot(vx, vy)
-            vx *= max(0.0, 1 - 0.08 * dt); lo_x, hi_x, lo_y, hi_y = wa.left - pad, wa.right - W + pad, wa.top - pad, wa.bottom - W + pad
-            def hit(nx, ny, spd):
-                if spd > 140: PET["hit"].append((nx, ny, spd))
-            if x < lo_x: x = lo_x; hit(1, 0, abs(vx)); vx = abs(vx) * REST
-            elif x > hi_x: x = hi_x; hit(-1, 0, abs(vx)); vx = -abs(vx) * REST
-            if y < lo_y: y = lo_y; hit(0, 1, abs(vy)); vy = abs(vy) * REST
-            elif y > hi_y:
-                y = hi_y; hit(0, -1, abs(vy)); vy = -abs(vy) * REST
-                if abs(vy) < 160: vy = 0.0
-                vx *= max(0.0, 1 - 4.0 * dt)   # atrito no chao
-                if abs(vx) < 12: vx = 0.0
-            put(x, y)
-        for h in PET["hit"][:4]: pet_js(f"petHit({h[0]},{h[1]},{h[2]:.0f})")
-        PET["hit"].clear()
-        if now - sent > 0.033:   # olhos seguem o cursor; a gelatina estica com a velocidade
-            sent = now; dx, dy = px - (x + W / 2), py - (y + W / 2); dd = math.hypot(dx, dy) or 1.0; k = min(1.0, dd / 260)
-            pet_js(f"petState({vx:.0f},{vy:.0f},{dx / dd * k:.2f},{dy / dd * k:.2f},{'true' if (drag is not None and drag['moved']) else 'false'})")
-        if now - saved_t > 3.0:   # lembra onde ele ficou
-            saved_t = now; cur = [int(x), int(y)]
-            if cur != saved_pos and vx == 0 and abs(vy) < 5:
-                saved_pos = cur
-                try: c2 = load_config(); c2["pet_pos"] = cur; save_config(c2)
-                except Exception: pass
-
-def pet_setup():
-    if sys.platform != "win32": return
-    try:
-        S, W = pet_geometry()
-        w = webview.create_window(PET_TITLE, f"http://127.0.0.1:{PORT}/pet", width=W, height=W, frameless=True, on_top=True, hidden=True, easy_drag=False, transparent=True, focus=False)
-        def _loaded():
-            try:
-                if load_config().get("pet_desktop"): pet_style(w); pet_js(f"petSize({pet_geometry()[0]})")   # ja ligado: a pagina acabou de carregar, so ajusta
-                else: ctypes.windll.user32.ShowWindow(_pet_hwnd(), 0)   # o pywebview as vezes mostra a janela mesmo criada escondida
-            except Exception: pass
-        w.events.loaded += _loaded
-        PET["win"] = w; threading.Thread(target=pet_loop, daemon=True).start()
-    except Exception as e: log("PET", f"Pet da area de trabalho indisponivel: {e}", COLOR_YELLOW)
 
 
 if __name__ == '__main__':
@@ -5758,7 +6177,7 @@ if __name__ == '__main__':
         except OSError: pass
     if SERVER_ONLY:
         threading.Thread(target=model_updater_loop, daemon=True).start()
-        if lumemcp: threading.Thread(target=lambda: lumemcp.sync(load_config().get("mcp_servers") or {}), daemon=True).start()
+        if lumemcp: threading.Thread(target=lambda: lumemcp.sync(mcp_all(load_config())), daemon=True).start()
         log("INICIO", f"Modo servidor (sem janela) na porta {PORT}. Ctrl+C para sair.", COLOR_GREEN)
         try: start_server()   # fica aqui ate o processo ser encerrado
         except KeyboardInterrupt: pass
@@ -5767,7 +6186,7 @@ if __name__ == '__main__':
     threading.Thread(target=start_ollama, daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=model_updater_loop, daemon=True).start()
-    if lumemcp: threading.Thread(target=lambda: lumemcp.sync(load_config().get("mcp_servers") or {}), daemon=True).start()   # liga os servidores MCP salvos
+    if lumemcp: threading.Thread(target=lambda: lumemcp.sync(mcp_all(load_config())), daemon=True).start()   # liga os servidores MCP salvos
     if not FROZEN: threading.Thread(target=dev_watch_loop, daemon=True).start()   # reinicia sozinho quando os .py mudam (desligavel em Configuracoes > App)
     tray_on = bool(load_config().get("tray_enabled")) and tray_start()
     start_gpu_stream(gpu_interval_ms)
@@ -5779,7 +6198,7 @@ if __name__ == '__main__':
     api = WindowApi()
     geo = handoff_geometry() if (HANDOFF or "--updated" in sys.argv) else None   # reinicio/atualizacao: a janela nova abre onde a antiga estava
     pos = {"x": geo["x"], "y": geo["y"]} if geo else {}
-    api._window = webview.create_window(WINDOW_TITLE, f'http://127.0.0.1:{PORT}/index.html', width=geo["w"] if geo else 1100, height=geo["h"] if geo else 800, min_size=(800, 520), frameless=True, easy_drag=False, js_api=api, hidden=bool(tray_on and "--autostart" in sys.argv), **pos)
+    api._window = webview.create_window(WINDOW_TITLE, f'http://127.0.0.1:{PORT}/index.html', width=geo["w"] if geo else 1100, height=geo["h"] if geo else 800, min_size=(800, 520), background_color='#1b1b1f', frameless=True, easy_drag=False, js_api=api, hidden=bool(tray_on and "--autostart" in sys.argv), **pos)
     if HANDOFF or geo:
         def _first_load():
             api._window.events.loaded -= _first_load
@@ -5796,7 +6215,6 @@ if __name__ == '__main__':
     # private_mode=False: sem isso o localStorage some toda vez que o app fecha
     window_api = api
     quick_setup()
-    pet_setup()
     webview.start(private_mode=False, storage_path=os.path.join(BASE_DIR, "webview_data"), icon=custom_icon_ico())
     log("SAIDA", "Janela fechada. Desligando as IAs...", COLOR_YELLOW)
     shutdown_all()

@@ -6,6 +6,56 @@ Como numerar:
 - O número fica em `VERSION` no topo do `app.py` e aparece em Configurações > Atualizações.
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
+## v5.0
+
+- Interface: um visual novo só, mais plano; os temas mudam as cores (novos: Padrão e Claro). A interface clássica foi removida.
+- MCP: os 14 servidores MCP do Pollinations já vêm no app (Configurações > Code > Servidores MCP), usando a sua chave.
+- Interface: mascote removido, fonte mais fina, caixa de texto desce animada ao abrir o seletor, tela de atualização nova e logos dos modelos sem piscar.
+- Temas novos: **Claude (full)**, com painel de ambiente, contexto e arquivos do chat (só no PC), e **OpenCode**, com paleta de comandos (Ctrl+P).
+- Resposta com mais de 10 s pode ser jogada em segundo plano.
+- Dá para editar o texto das respostas da IA.
+- Configurações no PC: cabeçalho com linha e opções em lista. O tema Claude (full) ganhou o menu da conta no pé da barra lateral.
+- Configurações: opções sem efeito somem, a chave reserva fica atrás de um botão e a tela do Pollinations ganhou interruptores e etiquetas.
+- Claude (full): botões de terminal, navegador, pasta e alterações no topo; branch e arquivos alterados no painel.
+- Pesquisa do Exa usa a biblioteca oficial `exa_py` quando instalada.
+- Atualização bem mais rápida (aviso de 5 s) e a janela não recarrega uma interface com erro.
+- **Lume no terminal** (`lume-cli`): chat com mouse, comandos (Ctrl+P), modelos e os temas do app. Instale a biblioteca `textual`.
+- Respostas mostram o tempo e os tokens; mensagem na fila ganhou **Enviar agora**; bolinhas animadas no tema Claude.
+- A caixinha rápida (Alt+Espaço) está desativada por enquanto.
+- Maximizar e restaurar a janela sem engasgos (um esmaecer rápido no lugar do redimensionamento em passos).
+- Corrigido: atualizar podia abrir várias janelas do Lume.
+- Cada tema tem a sua animação enquanto a IA trabalha (no app e a do OpenCode e do Claude também no terminal).
+- Lista de tarefas ao vivo no modo Code, conversa paralela, tarefas agendadas, ver alterações de cada arquivo (Claude full) e copiar comando e saída das ferramentas.
+- Linux: mesmo em "permitir sozinho", comandos que apagam, mudam permissões ou serviços (e afins) pedem permissão.
+- Painel à direita com **terminal** (abas), **navegador** e **celular** (abrir a conversa em outro aparelho).
+- `lume-cli`: modo Code com pedido de permissão, na pasta atual, e os comandos /code, /retry, /export, /rename e /help.
+- Aba **Arquivos** no painel (árvore com filtro e visualizador), navegador com abas e a logo só no começo.
+- Notificações do sistema quando a resposta fica pronta, a IA pede permissão ou uma tarefa agendada começa.
+- A IA pode fazer perguntas com opções (modo Code, app e CLI); `/pergunta` mostra um exemplo.
+- Perguntas da IA e **Tarefas agendadas** com tela nova; a IA pode criar tarefas (sempre pedindo permissão).
+- Contador de tokens na barra lateral (entrada, cache lido, cache gravado, saída e gasto), ao vivo.
+- Seletor de modelos mais limpo, com etiqueta grátis / pollen / só pago e filtro.
+- Status de nova tentativa não aparece mais repetido; falta de saldo pago virou um erro legível.
+- Senhas nas contas (mais de 6 caracteres), com código de recuperação para "Esqueci minha senha", painel "Sua conta" e bloqueio.
+- Amigos do /share agora criam a conta com senha; o dono pode zerar a senha pelo painel.
+- Assinaturas Plus, Pro, Super, Ultra e Max, todas a R$ 0, com extras visuais.
+- Continuar uma sessão do OpenCode no Lume (`/opencode`) e botão de cache ao lado do Pensar.
+- Rodar `lume` por SSH avisa e continua no lume-cli.
+- Notícia mais recente do Pollinations na barra de cima (a setinha esconde).
+- Máquinas virtuais (`/vm`): VMware e QEMU, com criar, iniciar, pausar, desligar, matar e terminal para entrar.
+- Configurações > Sandbox: sandboxes da Pollinations, com acesso da IA a todos, alguns ou nenhum.
+- "Login with Pollinations" nas chaves de API.
+- Aviso de comando perigoso (D3); console do sandbox dentro do Lume; Lume Auto de volta (qualquer marca ou por marca).
+- Clicar fora fecha listas, menus e janelas.
+- Windows: encaixe de janelas (arrastar para as bordas e Win+setas).
+- Configurações > Lume Auto; a resposta mostra o modelo que ele usou.
+- O aviso de atualização subiu para o topo.
+- Seletor de modelos: aba Imagens.
+- MCP: servidores remotos com login OAuth e o transporte antigo SSE agora funcionam.
+- Pesquisa: opção **Torrar créditos do Exa** (só no PC), perto do provedor. Usa a busca mais cara e completa do Exa e ignora o limite diário. Feita para gastar créditos que vão vencer.
+- **MCP por endereço:** além dos servidores que rodam no PC (`command`), agora funcionam servidores remotos por URL (Streamable HTTP), como `{"mcpServers": {"exa": {"url": "https://mcp.exa.ai/mcp"}}}`, com `headers` para chaves. Sem login OAuth e sem o transporte antigo `sse`.
+- **Destravar listas de modelos:** em Configurações > Chaves de API, marque os provedores (ou todos) para ver a lista inteira deles, sem os filtros do Lume, inclusive modelos pagos. Também por `config.json` (`"openrouter_lock": false`, `"all_lock": false`) ou pela variável de ambiente `LUME_UNLOCK=openrouter,groq` / `all` (PC). PC, celular e web.
+
 ## v4.1
 - **Pollinations, cache de prompt:** caixa **Usar cache de prompt** (ligada de fábrica) em Configurações > Chaves de API. Nos modelos que anunciam cache, o Lume manda uma chave estável por conversa e, no Claude e no Nova, marca o trecho a guardar; se o provedor recusar, tenta sem. Esses modelos ganham um ícone de banco de dados no seletor de provedor, com o preço do cache. No Gemini não há marcação (a criação do cache cobra armazenamento); muitos modelos fazem cache sozinhos mesmo com a caixa desligada.
 - **Modo servidor (sem janela):** `python app.py --server` (ou `LUME_SERVER=1`) sobe só o servidor web e as contas, para um PC ou Linux ligado 24 h, sem precisar do pywebview. `LUME_HTTPS_PORT` muda a porta HTTPS.

@@ -1,9 +1,11 @@
-"""Cliente MCP (Model Context Protocol) do Lume: liga servidores MCP por stdio (o mesmo formato "mcpServers" do Claude Desktop)
+"""Cliente MCP (Model Context Protocol) do Lume: liga servidores MCP por stdio e por endereco (Streamable HTTP ou o antigo SSE, com login OAuth), no mesmo formato "mcpServers" do Claude Desktop
 e mostra as ferramentas deles para a IA do modo Code. Cada servidor e um programa que o Lume abre (ex.: npx ... ou python ...) e conversa por JSON-RPC, uma mensagem por linha.
 So o dono configura (um servidor MCP roda comandos no PC); as chamadas das ferramentas sempre passam pela permissao do Lume."""
-import hashlib, json, os, re, shutil, subprocess, sys, threading, time
+import hashlib, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import lumemcp_oauth as oauth
 
 PROTOCOL = "2024-11-05"
+HTTP_PROTOCOL = "2025-06-18"
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 START_TIMEOUT = 60      # a 1a vez que o npx baixa um servidor pode demorar
 CALL_TIMEOUT = 120
@@ -12,13 +14,87 @@ MAX_RESULT = 20000
 class McpError(Exception): pass
 
 class Server:
-    def __init__(self, name, cfg):
+    def __init__(self, name, cfg, interactive=False):
         self.name, self.cfg = name, cfg
+        self.interactive = interactive      # so quando o dono clica em salvar o Lume pode abrir o navegador para o login
         self.proc = None; self.tools = []; self.error = ""; self.ready = False; self.starting = False; self.caps = {}
         self._id = 0; self._pending = {}; self._wlock = threading.Lock(); self.log_tail = []
+        self.url = str(cfg.get("url") or "") if not cfg.get("command") else ""; self.session = ""; self.version = ""
+        self.sse = bool(self.url) and (str(cfg.get("type") or "").lower() == "sse" or urllib.parse.urlsplit(self.url).path.rstrip("/").endswith("/sse"))
+        self.stream = None; self.post_url = ""
+
+    def _headers(self):
+        h = {str(k): str(v) for k, v in (self.cfg.get("headers") or {}).items()}
+        if not any(k.lower() == "authorization" for k in h):
+            t = oauth.token(self.url)
+            if t: h["Authorization"] = "Bearer " + t
+        return h
+
+    def _open(self, make, timeout):
+        """urlopen com login: no 401 renova o token (ou abre o navegador, se o dono pediu) e tenta uma vez mais."""
+        for tentativa in (0, 1):
+            try: return urllib.request.urlopen(make(), timeout=timeout)
+            except urllib.error.HTTPError as e:
+                if e.code != 401 or tentativa or any(k.lower() == "authorization" for k in (self.cfg.get("headers") or {})): raise
+                if oauth.token(self.url, force_refresh=True): continue
+                if not self.interactive: raise McpError("este servidor pede login: abra Servidores MCP e clique em \"Salvar e conectar\" (se ele usa chave, ponha em \"headers\")")
+                try: oauth.login(self.url)
+                except (oauth.AuthError, OSError, ValueError, KeyError) as erro: raise McpError(f"login falhou ({erro}); se o servidor usa chave, ponha em \"headers\"")
+
+    # ---- SSE antigo: um GET fica aberto e traz as respostas; as mensagens vao por POST no endereco que ele informa
+    def _start_sse(self):
+        pronto = threading.Event()
+        r = self._open(lambda: urllib.request.Request(self.url, headers={"Accept": "text/event-stream", "User-Agent": "lume-app", **self._headers()}), START_TIMEOUT)
+        self.stream = r
+        try: r.fp.raw._sock.settimeout(None)   # o fluxo fica aberto o tempo todo
+        except AttributeError: pass
+
+        def ler():
+            evento, dados = "message", []
+            try:
+                for raw in r:
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if line.startswith("event:"): evento = line[6:].strip(); continue
+                    if line.startswith("data:"): dados.append(line[5:].lstrip()); continue
+                    if line: continue
+                    texto, tipo = "\n".join(dados), evento; evento, dados = "message", []
+                    if tipo == "endpoint":
+                        alvo = urllib.parse.urljoin(self.url, texto.strip())
+                        if urllib.parse.urlsplit(alvo)[:2] == urllib.parse.urlsplit(self.url)[:2]: self.post_url = alvo   # nunca manda a chave para outro site
+                        pronto.set(); continue
+                    try: msg = json.loads(texto)
+                    except ValueError: continue
+                    if not isinstance(msg, dict): continue
+                    if "method" in msg:
+                        if "id" in msg:
+                            try: self._send(self._reply(msg))
+                            except Exception: pass
+                    elif msg.get("id") in self._pending:
+                        slot = self._pending.pop(msg["id"]); slot["msg"] = msg; slot["ev"].set()
+            except Exception: pass
+            finally:
+                pronto.set()
+                if self.stream is r:
+                    for slot in list(self._pending.values()): slot.setdefault("msg", {"error": {"message": "o servidor MCP fechou"}}); slot["ev"].set()
+                    self.ready = False
+
+        threading.Thread(target=ler, daemon=True).start()
+        if not pronto.wait(START_TIMEOUT) or not self.post_url: raise McpError("o servidor SSE nao informou um endereco valido")
+
+    @staticmethod
+    def _reply(msg):
+        """Resposta a um pedido do servidor: so ping; o resto nao e suportado."""
+        base = {"jsonrpc": "2.0", "id": msg["id"]}
+        if msg.get("method") == "ping": return {**base, "result": {}}
+        return {**base, "error": {"code": -32601, "message": "not supported by Lume"}}
 
     # ---- baixo nivel
     def _send(self, obj):
+        if self.sse:
+            h = {"Content-Type": "application/json", "User-Agent": "lume-app", **self._headers()}
+            try:
+                with urllib.request.urlopen(urllib.request.Request(self.post_url, data=json.dumps(obj, ensure_ascii=False).encode("utf-8"), headers=h), timeout=30): return
+            except OSError as e: raise McpError(f"nao consegui falar com o servidor: {getattr(e, 'reason', e)}")
         data = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
         with self._wlock:
             self.proc.stdin.write(data); self.proc.stdin.flush()
@@ -32,7 +108,7 @@ class Server:
                 except ValueError: self.log_tail = (self.log_tail + [line[:300]])[-20:]; continue   # linha de log no stdout: ignora
                 if not isinstance(msg, dict): continue
                 if "method" in msg and "id" in msg:   # o servidor pediu algo ao Lume: so respondemos ping; o resto nao e suportado
-                    try: self._send({"jsonrpc": "2.0", "id": msg["id"], **({"result": {}} if msg["method"] == "ping" else {"error": {"code": -32601, "message": "not supported by Lume"}})})
+                    try: self._send(self._reply(msg))
                     except Exception: pass
                 elif "id" in msg and msg["id"] in self._pending:
                     slot = self._pending.pop(msg["id"]); slot["msg"] = msg; slot["ev"].set()
@@ -49,8 +125,53 @@ class Server:
                 if t: self.log_tail = (self.log_tail + [t[:300]])[-20:]
         except Exception: pass
 
+    # ---- Streamable HTTP: cada mensagem e um POST; a resposta vem como JSON ou como eventos (SSE)
+    def _http_post(self, obj, timeout):
+        h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "lume-app"}
+        if self.session: h["Mcp-Session-Id"] = self.session
+        if self.version: h["MCP-Protocol-Version"] = self.version
+        corpo = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        try: r = self._open(lambda: urllib.request.Request(self.url, data=corpo, headers={**h, **self._headers()}), timeout)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403): raise McpError(f"o servidor recusou o acesso ({e.code}): confira a chave em \"headers\"  ou refaca o login")
+            if e.code == 404 and self.session: self.session = ""; self.ready = False; raise McpError("a sessao do servidor expirou: religue o servidor")
+            raise McpError(f"o servidor respondeu {e.code}: {e.read(300).decode('utf-8', 'replace')}")
+        except OSError as e: raise McpError(f"nao consegui falar com o servidor: {getattr(e, 'reason', e)}")
+        with r:
+            self.session = r.headers.get("Mcp-Session-Id") or self.session
+            if "id" not in obj: return None   # notificacao: so confirma
+            fim = time.time() + timeout
+            if "text/event-stream" in (r.headers.get("Content-Type") or ""):
+                dados, tamanho = [], 0
+                for raw in r:
+                    tamanho += len(raw)
+                    if time.time() > fim or tamanho > 8_000_000: raise McpError("a resposta do servidor demorou ou ficou grande demais")
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if line.startswith("data:"): dados.append(line[5:].lstrip()); continue
+                    if line or not dados: continue
+                    try: msg = json.loads("\n".join(dados))
+                    except ValueError: msg = None
+                    dados = []
+                    if isinstance(msg, dict) and msg.get("id") == obj["id"] and "method" not in msg: return msg
+                if dados:
+                    msg = json.loads("\n".join(dados))
+                    if msg.get("id") == obj["id"]: return msg
+                raise McpError("o servidor fechou sem responder")
+            try: msg = json.loads(r.read(8_000_000))
+            except ValueError: raise McpError("o servidor respondeu algo que nao e MCP")
+            if isinstance(msg, list): msg = next((m for m in msg if m.get("id") == obj["id"]), {})
+            return msg
+
     def request(self, method, params=None, timeout=CALL_TIMEOUT):
-        if not self.proc or self.proc.poll() is not None: raise McpError("o servidor MCP nao esta rodando")
+        if self.url and not self.sse:
+            with self._wlock: self._id += 1; rid = self._id
+            msg = self._http_post({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}, timeout) or {}
+            if "error" in msg:
+                e = msg["error"]; raise McpError(str(e.get("message") if isinstance(e, dict) else e))
+            return msg.get("result") or {}
+        if self.sse:
+            if not self.stream: raise McpError("o servidor MCP nao esta conectado")
+        elif not self.proc or self.proc.poll() is not None: raise McpError("o servidor MCP nao esta rodando")
         self._id += 1; rid = self._id; slot = {"ev": threading.Event()}; self._pending[rid] = slot
         self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
         if not slot["ev"].wait(timeout):
@@ -61,12 +182,20 @@ class Server:
         return msg.get("result") or {}
 
     def notify(self, method, params=None):
+        if self.url and not self.sse: self._http_post({"jsonrpc": "2.0", "method": method, **({"params": params} if params else {})}, 30); return
         self._send({"jsonrpc": "2.0", "method": method, **({"params": params} if params else {})})
 
     # ---- ciclo de vida
     def start(self):
         self.starting = True; self.error = ""; self.ready = False
         try:
+            self.session = ""; self.version = ""
+            if self.sse:
+                self._start_sse()
+                self._finish_start(self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "Lume", "version": "1"}}, START_TIMEOUT)); return
+            if self.url:
+                init = self.request("initialize", {"protocolVersion": HTTP_PROTOCOL, "capabilities": {}, "clientInfo": {"name": "Lume", "version": "1"}}, START_TIMEOUT)
+                self.version = str(init.get("protocolVersion") or HTTP_PROTOCOL); self._finish_start(init); return
             cmd = str(self.cfg.get("command") or "").strip()
             if not cmd: raise McpError("falta o \"command\"")
             exe = shutil.which(cmd) or cmd
@@ -77,22 +206,29 @@ class Server:
             except FileNotFoundError: raise McpError(f"programa nao encontrado: {cmd} (instale-o ou use o caminho completo)")
             threading.Thread(target=self._read_out, daemon=True).start(); threading.Thread(target=self._read_err, daemon=True).start()
             init = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "Lume", "version": "1"}}, START_TIMEOUT)
-            self.caps = init.get("capabilities") if isinstance(init.get("capabilities"), dict) else {}
-            self.notify("notifications/initialized")
-            tools, cursor = [], None
-            while "tools" in self.caps or not self.caps:
-                res = self.request("tools/list", {"cursor": cursor} if cursor else {}, START_TIMEOUT)
-                tools += [t for t in (res.get("tools") or []) if isinstance(t, dict) and t.get("name")]
-                cursor = res.get("nextCursor")
-                if not cursor or len(tools) > 300: break
-            self.tools = tools; self.ready = True
+            self._finish_start(init)
         except Exception as e:
             self.error = str(e) + ((" | " + " / ".join(self.log_tail[-3:])) if self.log_tail else ""); self.stop()
         finally:
             self.starting = False
 
+    def _finish_start(self, init):
+        self.caps = init.get("capabilities") if isinstance(init.get("capabilities"), dict) else {}
+        self.notify("notifications/initialized")
+        tools, cursor = [], None
+        while "tools" in self.caps or not self.caps:
+            res = self.request("tools/list", {"cursor": cursor} if cursor else {}, START_TIMEOUT)
+            tools += [t for t in (res.get("tools") or []) if isinstance(t, dict) and t.get("name")]
+            cursor = res.get("nextCursor")
+            if not cursor or len(tools) > 300: break
+        self.tools = tools; self.ready = True
+
     def stop(self):
         p, self.proc = self.proc, None; self.ready = False
+        r, self.stream = self.stream, None
+        if r:
+            try: r.fp.raw._sock.shutdown(2)   # acorda a leitura antes de fechar
+            except Exception: pass
         if p:
             try: p.terminate()
             except Exception: pass
@@ -165,7 +301,11 @@ def parse_config(obj):
     out = {}
     for name, c in obj.items():
         if not isinstance(c, dict): raise ValueError(f"\"{name}\": precisa ser um objeto com \"command\"")
-        if c.get("url") and not c.get("command"): raise ValueError(f"\"{name}\": servidores MCP por URL (HTTP) ainda nao sao suportados; use um servidor com \"command\" (stdio)")
+        if c.get("url") and not c.get("command"):   # servidor remoto (Streamable HTTP)
+            url = str(c["url"]).strip(); headers = c.get("headers") or {}
+            if not re.match(r"https?://[^\s]+$", url): raise ValueError(f"\"{name}\": \"url\" precisa comecar com http:// ou https://")
+            if not isinstance(headers, dict): raise ValueError(f"\"{name}\": \"headers\" precisa ser um objeto")
+            out[str(name)[:40]] = {"url": url, **({"type": "sse"} if str(c.get("type") or "").lower() == "sse" else {}), "headers": {str(k): str(v) for k, v in headers.items()}, "enabled": c.get("enabled", True) is not False}; continue
         if not str(c.get("command") or "").strip(): raise ValueError(f"\"{name}\": falta o \"command\"")
         args = c.get("args") or []
         if not isinstance(args, list): raise ValueError(f"\"{name}\": \"args\" precisa ser uma lista")
@@ -175,18 +315,18 @@ def parse_config(obj):
     return out
 
 def to_json(configs):
-    return json.dumps({"mcpServers": {n: {k: v for k, v in c.items() if not (k == "enabled" and v) and not (k in ("args", "env") and not v)} for n, c in (configs or {}).items()}}, ensure_ascii=False, indent=2)
+    return json.dumps({"mcpServers": {n: {k: v for k, v in c.items() if not (k == "enabled" and v) and not (k in ("args", "env", "headers") and not v)} for n, c in (configs or {}).items()}}, ensure_ascii=False, indent=2)
 
-def sync(configs, wait=False):
+def sync(configs, wait=False, interactive=False):
     """Deixa os servidores rodando iguais a configuracao: para os que sumiram ou mudaram e inicia os novos (em segundo plano)."""
     threads = []
     with _lock:
         for name in list(_servers):
             s = _servers[name]; c = configs.get(name)
-            if not c or not c.get("enabled", True) or s.cfg != c: s.stop(); del _servers[name]
+            if not c or not c.get("enabled", True) or s.cfg != c or (interactive and not s.ready and not s.starting): s.stop(); del _servers[name]
         for name, c in (configs or {}).items():
             if not c.get("enabled", True) or name in _servers: continue
-            s = Server(name, c); _servers[name] = s
+            s = Server(name, c, interactive); _servers[name] = s
             t = threading.Thread(target=s.start, daemon=True); t.start(); threads.append(t)
     if wait:
         for t in threads: t.join(START_TIMEOUT + 5)
@@ -201,10 +341,37 @@ def status(configs=None):
         out = []
         for name, c in (configs or {}).items():
             s = _servers.get(name)
-            out.append({"name": name, "enabled": c.get("enabled", True), "command": (c.get("command", "") + " " + " ".join(c.get("args", []))).strip()[:160],
+            out.append({"name": name, "enabled": c.get("enabled", True), "command": (c.get("url", "").split("?")[0] or (c.get("command", "") + " " + " ".join(c.get("args", []))).strip())[:160],
                         "state": "off" if not s else "starting" if s.starting else "ready" if s.ready else "error",
                         "tools": [t["name"] for t in (s.tools if s else [])], "error": (s.error if s else "")})
         return out
+
+# ---------------------------------------------------------------- servidores MCP do proprio Pollinations (usam a chave dele salva no Lume)
+POLLI_URL = "https://gen.pollinations.ai/mcp/"
+POLLI = (   # (id, nome, o que faz, cobra pollen?) - catalogo em https://gen.pollinations.ai/mcp
+    ("pollinations", "Pollinations", "modelos, texto, imagem, video, audio, 3D e saldo", True),
+    ("ask-jev", "Ask Jev", "perguntas de escolha, nota e probabilidade", True),
+    ("ffmpeg", "FFmpeg", "cortar, converter e comprimir audio e video", True),
+    ("exa", "Exa Search", "pesquisar a web e ler paginas", True),
+    ("composio", "Conectores", "Gmail, GitHub, Sheets e Slack (cada conta e ligada por voce)", True),
+    ("computer", "Computer", "um computador privado com arquivos e terminal", True),
+    ("machines", "Machines", "maquinas Linux isoladas (cobra enquanto rodam)", True),
+    ("visuals", "Visuals", "graficos, diagramas e tabelas em imagem", True),
+    ("calculators", "Calculators", "horario, cron, QR code, hashes e cambio", False),
+    ("network", "Network", "DNS, HTTP, sub-redes e dominios", False),
+    ("packages", "Packages", "versoes de pacotes, falhas conhecidas e Hugging Face", False),
+    ("news", "News & Feeds", "Hacker News, RSS, paginas arquivadas e terremotos", False),
+    ("research", "Research", "Wikipedia, arXiv, artigos e dados publicos", False),
+    ("repo", "Pollinations Repo", "pesquisar e ler o codigo do Pollinations", False),
+)
+
+def polli_configs(ids, key):
+    if not key: return {}
+    return {f"polli-{i[0]}": {"url": POLLI_URL + i[0], "headers": {"Authorization": "Bearer " + key}, "enabled": True} for i in POLLI if i[0] in (ids or [])}
+
+def polli_state(ids, key):
+    st = {s["name"]: s for s in status(polli_configs(ids, key))}
+    return [{"id": i, "name": n, "desc": d, "paid": p, "on": i in (ids or []), **{k: st.get(f"polli-{i}", {}).get(k, v) for k, v in (("state", "off"), ("tools", []), ("error", ""))}} for i, n, d, p in POLLI]
 
 def _safe(s): return re.sub(r"\W+", "_", str(s)).strip("_") or "x"
 
@@ -281,8 +448,8 @@ def prompt_lines(lang="pt"):
     d = tool_defs()
     if not d: return ""
     head = ("Ferramentas de servidores MCP (programas externos que o dono ligou; pedem permissao). Argumentos com ? sao opcionais:\n" if lang != "en" else "Tools from MCP servers (external programs the owner turned on; they ask permission). Arguments with ? are optional:\n")
-    return head + "\n".join(f"- {x['full']} {signature(x['schema'])} : {x['description'].splitlines()[0][:200] if x['description'] else x['tool']}" for x in d[:60]) + "\n"
+    return head + "\n".join(f"- {x['full']} {signature(x['schema'])} : {x['description'].splitlines()[0][:200] if x['description'] else x['tool']}" for x in d[:128]) + "\n"
 
 def native_tools():
     """Formato de ferramentas nativas (OpenAI) para os modelos que aceitam."""
-    return [{"type": "function", "function": {"name": x["full"], "description": (x["description"] or x["tool"])[:400], "parameters": x["schema"]}} for x in tool_defs()[:60]]
+    return [{"type": "function", "function": {"name": x["full"], "description": (x["description"] or x["tool"])[:400], "parameters": x["schema"]}} for x in tool_defs()[:128]]

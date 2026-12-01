@@ -23,6 +23,8 @@ dist/
 *.spec
 owner.mobileconfig
 accounts/
+accounts_auth.json
+accounts_auth.json.tmp
 trusted_devices.json
 provider_health.json
 CHECKLIST.md
@@ -65,3 +67,8 @@ web/
 builder/preset.json
 builder/_preset.clean.json
 builds/
+mcp_tokens.json
+mcp_tokens.json.tmp
+paid=on.txt
+vms.json
+vms/

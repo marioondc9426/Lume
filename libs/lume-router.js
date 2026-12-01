@@ -75,15 +75,18 @@
     const nm = m => m.label || m.id;
     function route(o) {
         o = o || {}; const t0 = performance.now(), tab = o.tab === 'code' ? 'code' : 'chat', cl = classify(Object.assign({}, o, { tab }));
+        const j = o.judge || {}; if (j.cat && tab !== 'code') cl.cat = j.cat; if (typeof j.hard === 'boolean') cl.hard = j.hard; if (j.cat || typeof j.hard === 'boolean') cl.why.push('D3');
         const scoresOk = window.lumeScores && lumeScores.ready; if (window.lumeScores && !scoresOk) lumeScores.load();   // notas de inteligencia: se ainda nao chegaram, esta vez vai sem elas (e chegam para a proxima)
-        const all = (typeof MODELS !== 'undefined' ? MODELS : []).filter(m => !m.auto && !m.phone && m.tabs && m.tabs.includes(tab)); let avail = [];
+        const all = (typeof MODELS !== 'undefined' ? MODELS : []).filter(m => !m.auto && !m.phone && m.tabs && m.tabs.includes(tab) && (!o.brand || fin(m).grp === o.brand)); let avail = [];
         all.forEach(m => { try { if (isAvail(m)) avail.push(m); } catch (e) { /* ignora */ } });
         log('pedido', 'aba ' + tab + ' · tipo ' + cl.cat + (cl.hard ? ' (complexo)' : '') + ' · ' + cl.len + ' caracteres' + (cl.why.length ? ' · ' + cl.why.join('; ') : '') + (cfg.excerpt ? ' · "' + String(o.text || '').replace(/\s+/g, ' ').slice(0, 60) + '"' : '') + ' · ' + avail.length + ' modelos disponíveis nesta aba' + (scoresOk ? '' : ' · notas de inteligência ainda não carregadas'));
         const cut = {}, drop = (m, why) => { (cut[why] = cut[why] || []).push(nm(m)); };
         const st = stats(), need = cl.len / 3, keep = [];
         avail.forEach(m => {
             if (o.exclude && o.exclude.has(m.id)) return drop(m, 'já tentado neste pedido');
-            if (!cfg.paid && window.lumeScores && lumeScores.paid(m)) return drop(m, 'pago');
+            if (window.lumePago && !lumePago.modeloLivre(m)) return drop(m, 'trancado no seu plano');
+            if (o.brand) { const nivel = x => ['gratis', 'pollen', 'pago'].indexOf(priceKind(x)); if (nivel(m) > nivel(o.limite)) return drop(m, 'mais caro que a versão escolhida'); }
+            else if (!cfg.paid && window.lumeScores && lumeScores.paid(m)) return drop(m, 'pago');
             if (!cfg.local && isLocal(m)) return drop(m, 'local (desligado nas configurações)');
             if (isLocal(m) && m.heavy) return drop(m, 'local pesado');
             if (!cfg.registra && /registra|grava as conversas|logs? (?:the )?(?:conversations|prompts)/i.test(m.warn || '')) return drop(m, 'registra as conversas (privacidade)');
@@ -134,12 +137,34 @@
         U.row(s, 'Quantos candidatos olhar', U.range(3, 16, cfg.k, v => { cfg.k = v; save(); })); U.row(s, 'Tentativas até desistir', U.range(1, 8, cfg.tries, v => { cfg.tries = v; save(); }), 'Quantos modelos da lista ele tenta antes de mostrar o erro.');
         U.row(s, 'Esperar a primeira resposta (segundos)', U.range(15, 120, cfg.timeout, v => { cfg.timeout = v; save(); }), 'Sem resposta nesse tempo, ele passa para o próximo.');
         U.toggle(s, 'Trocar sozinho quando falhar, mesmo com outro modelo escolhido', cfg.autoSwitch, v => { cfg.autoSwitch = v; save(); });
+        U.toggle(s, 'Usar o D3 para entender o pedido (o texto vai para a Pollinations e pode ser usado em treino)', cfg.d3 !== false, v => { cfg.d3 = v; save(); });
         s = U.section(w.body, 'Log', { open: true });
         U.toggle(s, 'Guardar um trecho do pedido no log', cfg.excerpt, v => { cfg.excerpt = v; save(); }); U.button(s, 'Ver o log', openLog);
         U.button(w.foot, 'Zerar histórico de estabilidade', () => { wr(STAT_KEY, {}); log('config', 'histórico de estabilidade zerado'); });
     }
 
     const api = { AUTO_ID, route, report, log, openLog, openSettings, classify, stability, last: null, get config() { return cfg; }, get stats() { return stats(); } };
+    // o D3 entende o pedido; sem resposta em 5 s (ou sem chave), valem as regras daqui
+    api.judge = async text => { if (cfg.d3 === false || !String(text).trim()) return null; try { const r = await fetch(API + '/api/judge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: String(text).slice(0, 4000) }), signal: AbortSignal.timeout(6000) }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
     window.lumeRouter = api;
+    // Configuracoes > Lume Auto
+    const geral = document.getElementById('set-general');
+    if (geral) {
+        const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+        const titulo = el('div', 'section-title', 'Lume Auto'), g = el('div', 'form-group');
+        const liga = (rotulo, k, ligado) => { const l = el('label', 'toggle-container'), i = el('input'); i.type = 'checkbox'; i.checked = ligado ? cfg[k] !== false : !!cfg[k]; i.onchange = () => { cfg[k] = i.checked; save(); }; l.append(i, el('div', 'toggle-switch'), document.createTextNode(' ' + T(rotulo))); g.appendChild(l); };
+        const faixa = (rotulo, k, min, max) => { const l = el('label'), i = el('input'), v = el('b', '', String(cfg[k])); i.type = 'range'; i.min = min; i.max = max; i.value = cfg[k]; i.style.width = '100%'; i.oninput = () => { cfg[k] = +i.value; v.textContent = i.value; save(); }; l.append(document.createTextNode(T(rotulo) + ' '), v, i); g.appendChild(l); };
+        g.appendChild(el('span', 'hint', T('Escolha "Lume Auto" no seletor (qualquer marca) ou ligue "Auto" dentro de uma marca.')));
+        liga('Usar o D3 para entender o pedido', 'd3', true); g.appendChild(el('span', 'hint', T('O texto vai para a Pollinations e pode ser usado em treino.')));
+        liga('Modelos pagos (gastam saldo)', 'paid'); liga('Modelos locais (Ollama)', 'local'); liga('Modelos que registram as conversas (privacidade)', 'registra'); liga('Trocar sozinho quando falhar, mesmo com outro modelo escolhido', 'autoSwitch');
+        faixa('Prioridade: velocidade ← → qualidade', 'balance', 0, 100); faixa('Tentativas até desistir', 'tries', 1, 8); faixa('Esperar a primeira resposta (segundos)', 'timeout', 15, 120);
+        const log_ = el('button', 'btn btn-secondary', T('Ver o log')); log_.type = 'button'; log_.onclick = openLog; g.appendChild(log_);
+        geral.append(titulo, g);
+    }
+    // a entrada "Lume Auto" no seletor (qualquer marca)
+    if (typeof MODELS !== 'undefined' && !MODELS.some(m => m.id === AUTO_ID)) {
+        MODELS.push({ id: AUTO_ID, auto: true, cloud: true, icon: 'cloud', tabs: ['chat', 'code'], fam: 'lume-auto', grp: 'lume-auto', famName: 'Lume Auto', base: 'Lume Auto', ver: '', psize: '', params: 'Auto', pk: '|', klabel: 'Auto', plabel: 'Auto', short: 'Lume Auto', label: 'Lume Auto' });
+        setTimeout(() => { if (typeof config === 'object' && config.model === AUTO_ID && typeof currentTab === 'string') selectedModel = AUTO_ID; if (typeof renderModelOptions === 'function' && typeof initDone !== 'undefined' && initDone) renderModelOptions(); }, 2500);
+    }
     setTimeout(() => { if (window.lumeScores) lumeScores.load(); }, 5000);   // as notas de inteligencia ja estao prontas quando o primeiro pedido chegar
 })();
