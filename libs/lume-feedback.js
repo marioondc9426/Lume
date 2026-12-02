@@ -57,7 +57,7 @@
                 await saveSrv(); const si = info ? systemInfo() : { os: '', version: '', log: '' };
                 const r = await fetch(API + '/api/feedback_send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: cat, message: text, contact: contact.value.trim(), os: si.os, version: si.version, log: si.log, screenshot_b64: shot || undefined }) });
                 const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || ('erro ' + r.status));
-                status.style.color = '#3fb950'; status.textContent = T('Enviado! Obrigado.') + (d.id ? ' (#' + d.id + ')' : ''); msg.value = ''; shot = ''; lbl.textContent = T('sem imagem'); file.value = '';
+                status.style.color = d.queued ? '#d29922' : '#3fb950'; status.textContent = d.queued ? T('Servidor fora do ar. Guardei aqui e envio sozinho quando ele voltar ({n} na fila).', { n: d.pending || 1 }) : T('Enviado! Obrigado.') + (d.id ? ' (#' + d.id + ')' : ''); msg.value = ''; shot = ''; lbl.textContent = T('sem imagem'); file.value = '';
             } catch (e) { status.style.color = '#e5484d'; status.textContent = String(e.message || e).slice(0, 160); }
             send.disabled = false; setTimeout(() => msg.focus(), 50);
         };

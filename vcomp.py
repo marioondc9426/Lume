@@ -113,13 +113,20 @@ _RUNNABLE = (".exe", ".com", ".bat", ".cmd")
 def _pid_of(h):
     pid = wintypes.DWORD(0); u32.GetWindowThreadProcessId(h, ctypes.byref(pid)); return pid.value
 
+def _store_alias(name):
+    """Programas da Microsoft Store (Bloco de Notas novo, PowerShell 7, Terminal...) ficam como "alias" em WindowsApps: o Python nao os enxerga como arquivo (isfile da False) mas o Windows abre normal."""
+    import os as _os
+    base = _os.path.basename(str(name)); base = base if base.lower().endswith(_RUNNABLE) else base + ".exe"
+    cand = _os.path.join(_os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WindowsApps", base)
+    return cand if _os.path.lexists(cand) else ""
+
 def launch(path, args=None, wait=15):
     """Abre um programa e espera a janela dele aparecer. Devolve o texto para a IA (e ja poe a janela entre os programas em uso, se couber)."""
     import os as _os
     p = str(path or "").strip().strip('"')
     if not p: return "Erro: diga o programa em \"path\" (caminho do .exe ou o nome, ex.: dosbox)."
-    exe = p if _os.path.isfile(p) else (shutil.which(p) or "")
-    if not exe or not _os.path.isfile(exe): return f"Erro: nao encontrei o programa \"{p}\". Use o caminho completo do .exe."
+    exe = p if _os.path.isfile(p) else (shutil.which(p) or _store_alias(p))
+    if not exe or not (_os.path.isfile(exe) or _os.path.lexists(exe)): return f"Erro: nao encontrei o programa \"{p}\". Use o caminho completo do .exe."
     ext = _os.path.splitext(exe)[1].lower()
     if ext not in _RUNNABLE: return f"Erro: so abro {', '.join(_RUNNABLE)} (isto e {ext or 'sem extensao'})."
     argv = [str(a) for a in (args or [])]

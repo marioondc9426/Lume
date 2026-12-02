@@ -122,6 +122,8 @@
         [6, 'Mega', '', 'Muito mais mensagens, OpenCode e Sandbox.'],
         [7, 'Max', '197172616437372', 'Selo dourado, tema de ouro e tudo dos outros.'],
     ];
+    // modo com planos: precos por mes como num app pago (a cobranca e simulada, nada e pedido nem cobrado)
+    const PRECOS = ['', '9,90', '19,90', '39,90', '59,90', '99,90', '199,90', '499,90'];
     const NOMES = ['Free'].concat(PLANOS.map(p => p[1])), TOPO = PLANOS.length;
     const COSMETICO = [0, 0, 1, 2, 3, 4, 4, 5];   // que enfeite cada plano ja tem (cor, aura, confete, arco-iris, ouro)
     // modo com planos (paid=on.txt): o que cada nivel libera, na ordem Free, Basic, Plus, Pro, Super, Ultra, Mega, Max
@@ -144,7 +146,7 @@
         if (document.querySelector('.lc-oferta')) return;
         const { ov, caixa } = janela(false); ov.classList.add('lc-oferta'); caixa.classList.add('lc-meio');
         caixa.append(el('div', 'lc-rosto', '★'), el('h3', '', T('Disponível no {p}', { p: NOMES[precisa] })), el('p', '', texto), el('p', '', T('Seu plano: {p}', { p: NOMES[nivel()] })));
-        const l = el('div', 'lc-botoes'); l.append(botao('Fazer upgrade grátis', 'principal', () => { ov.remove(); painel(); }), botao('Agora não', 'texto', () => ov.remove())); caixa.appendChild(l);
+        const l = el('div', 'lc-botoes'); l.append(botao(pago ? 'Fazer upgrade' : 'Fazer upgrade grátis', 'principal', () => { ov.remove(); painel(); }), botao('Agora não', 'texto', () => ov.remove())); caixa.appendChild(l);
     }
     function pode(recurso, quieto) {
         const r = RECURSOS[recurso]; if (!r || nivel() >= r[0]) return true;
@@ -203,11 +205,11 @@
     function comprar(n) {   // "pagamento" de mentira: nada e cobrado, e so um cronometro
         document.querySelectorAll('.lc-ov:not(.trava)').forEach(x => x.remove());
         const { ov, caixa } = janela(false); caixa.classList.add('lc-meio');
-        const preco = el('p'); preco.textContent = T('Total hoje: R$ 0,00');
+        const valor = pago ? PRECOS[n] : '0', preco = el('p'); preco.textContent = T('Total hoje: R$ {v}', { v: pago ? valor : '0,00' });
         const trilho = el('div', 'lc-trilho'), cheio = el('i'); trilho.appendChild(cheio);
-        const passo = el('p', '', T('Nada é cobrado e nenhum dado é pedido.'));
+        const passo = el('p', '', pago ? T('Cobrança mensal.') : T('Nada é cobrado e nenhum dado é pedido.'));
         const l = el('div', 'lc-botoes'); let timer = null;
-        const pagar = botao('Pagar R$ 0', 'principal', () => {
+        const pagar = botao(T('Pagar R$ {v}', { v: valor }), 'principal', () => {
             pagar.disabled = true; const t0 = Date.now(), dura = 3600;
             timer = setInterval(() => {
                 if (!ov.isConnected) return clearInterval(timer);   // fechou no meio: nada muda
@@ -218,6 +220,7 @@
         });
         l.append(pagar, botao('Cancelar', 'texto', () => { clearInterval(timer); ov.remove(); }));
         caixa.append(el('h3', '', T('Assinar o plano {p}', { p: NOMES[n] })), el('p', '', T(PLANOS[n - 1][3])), preco, trilho, passo, l);
+        if (pago) { const nota = el('small', '', T('Simulação: nada é cobrado.')); nota.style.opacity = '.45'; caixa.appendChild(nota); }
     }
     function comparacao() {
         const t = el('table', 'lc-tabela'), cab = t.insertRow(); cab.appendChild(el('th'));
@@ -238,7 +241,7 @@
     function aplicaPlano() {
         if (!document.body || typeof config !== 'object') return;
         migra();
-        const n = plano(), c = COSMETICO[n] || 0, cor = c >= 5 && !config.planoCor ? '#e2b23c' : c >= 1 ? config.planoCor || '' : '', marca = n + '|' + cor;
+        const n = plano(), c = COSMETICO[n] || 0, cor = config.planoCor === 'tema' ? '' : c >= 5 && !config.planoCor ? '#e2b23c' : c >= 1 ? config.planoCor || '' : '', marca = n + '|' + cor;
         if (marca !== pintado) {
             pintado = marca; for (let i = 1; i <= 5; i++) document.body.classList.toggle('pl' + i, c >= i);
             if (cor) document.body.style.setProperty('--accent', cor); else document.body.style.removeProperty('--accent');
@@ -321,14 +324,14 @@
         }
         const grade = el('div', 'lc-planos');
         PLANOS.forEach(([n, nome, riscado, faz]) => {
-            const c = el('div', 'lc-plano' + (plano() === n ? ' on' : '')); c.appendChild(el('b', '', nome)); if (riscado) c.appendChild(el('s', '', 'R$ ' + riscado));
+            const c = el('div', 'lc-plano' + (plano() === n ? ' on' : '')); c.appendChild(el('b', '', nome)); if (!pago && riscado) c.appendChild(el('s', '', 'R$ ' + riscado));
             const novos = pago ? Object.values(RECURSOS).filter(r => r[0] === n).map(r => T(r[1])).concat(T('{n} mensagens por dia', { n: LIMITES.mensagens[n] === Infinity ? '∞' : LIMITES.mensagens[n] })).join(', ') + '. ' : '';
-            c.append(el('strong', '', 'R$ 0'), el('p', '', (n === TOPO && pago ? T('Libera tudo, sem limites.') + ' ' : novos) + T(faz) + (n > 1 ? ' ' + T('Inclui os anteriores.') : '')));
+            c.append(el('strong', '', pago ? 'R$ ' + PRECOS[n] + T('/mês') : 'R$ 0'), el('p', '', (n === TOPO && pago ? T('Libera tudo, sem limites.') + ' ' : novos) + T(faz) + (n > 1 ? ' ' + T('Inclui os anteriores.') : '')));
             const meu = n <= dono(), b = botao(plano() === n ? 'Em uso' : meu ? 'Usar' : 'Assinar', plano() === n || meu ? '' : 'principal', () => (meu ? (usar(n), painel()) : comprar(n))); b.disabled = plano() === n; c.appendChild(b); grade.appendChild(c);
         });
         caixa.appendChild(grade);
         caixa.appendChild(el('h4', '', T('Free vs tudo'))); caixa.appendChild(comparacao());
-        if (COSMETICO[plano()]) { const l = el('div', 'lc-botoes lc-cor'), cor = el('input'); cor.type = 'color'; cor.value = config.planoCor || (COSMETICO[plano()] >= 5 ? '#e2b23c' : '#4d7cfe'); cor.oninput = () => { config.planoCor = cor.value; saveState(); aplicaPlano(); }; l.append(el('p', '', T('Cor de destaque')), cor, botao('Cor do tema', 'texto', () => { delete config.planoCor; saveState(); aplicaPlano(); })); caixa.appendChild(l); }
+        if (COSMETICO[plano()]) { const l = el('div', 'lc-botoes lc-cor'), cor = el('input'); cor.type = 'color'; cor.value = config.planoCor && config.planoCor !== 'tema' ? config.planoCor : (COSMETICO[plano()] >= 5 ? '#e2b23c' : '#4d7cfe'); cor.oninput = () => { config.planoCor = cor.value; saveState(); aplicaPlano(); }; l.append(el('p', '', T('Cor de destaque')), cor, botao('Cor do tema', 'texto', () => { config.planoCor = 'tema'; saveState(); aplicaPlano(); })); caixa.appendChild(l); }
         emAbas(caixa);
     }
 

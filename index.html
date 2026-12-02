@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
+<!-- linha de teste do recarregamento da interface (5) -->
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -85,7 +86,7 @@
         #chat { flex: 1; min-height: 0; padding: 20px 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
         .msg { max-width: 80%; padding: 14px 20px; border-radius: 12px; font-size: 0.95em; animation: slideUp 0.3s ease-out forwards; opacity: 0; position: relative; }
         .final-text { white-space: pre-wrap; word-break: break-word; }
-        .think { display: none; white-space: pre-wrap; color: var(--text-muted); font-style: italic; font-size: 0.85em; border-left: 2px solid var(--border-color); padding-left: 10px; margin-bottom: 8px; max-height: 120px; overflow-y: auto; }
+        .think { display: none; white-space: pre-wrap; color: var(--text-muted); font-style: italic; font-size: 0.85em; border-left: 2px solid var(--border-color); padding-left: 10px; margin-bottom: 8px; max-height: 132px; overflow-y: auto; padding-top: 12px; padding-bottom: 12px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%); scrollbar-width: thin; }   /* o texto que rola some suave em cima e embaixo (antes a 1a linha ficava cortada no meio) */
         .msg-status { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.75em; color: var(--text-muted); }
         .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
         @keyframes pulse { 0%, 100% { opacity: .3; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
@@ -127,6 +128,10 @@
         .msg.user .edit-row .btn-primary { background: #fff; color: #0b3d91; } .msg.user .edit-row .btn-secondary { background: transparent; color: #fff; border-color: rgba(255,255,255,0.6); }
         .think[data-label]::before { content: attr(data-label); display: block; font-style: normal; font-weight: 600; font-size: 0.85em; opacity: .7; margin-bottom: 2px; }
         .think + .think { margin-top: -2px; }
+        details.tc-group, details.think-d { margin: 6px 0; } details.tc-group > summary, details.think-d > summary { cursor: pointer; list-style: none; color: var(--text-muted); font-size: .9em; padding: 4px 0; user-select: none; }
+        details.tc-group > summary::after, details.think-d > summary::after { content: ' ›'; display: inline-block; transition: transform .18s; } details.tc-group[open] > summary::after, details.think-d[open] > summary::after { transform: rotate(90deg); }
+        details.tc-group > summary:hover, details.think-d > summary:hover { color: var(--text-main); } .tc-add { color: #3fb950; font-weight: 600; margin-left: 4px; } .tc-del { color: #e5534b; font-weight: 600; margin-left: 4px; } details.tc-group > .tool-call, details.tc-group > div { margin-left: 2px; } details.think-d > .think { margin-top: 2px; }
+        body.no-anim details.tc-group > summary::after, body.no-anim details.think-d > summary::after { transition: none; }
         .regen-menu { position: fixed; z-index: 3500; width: 260px; max-height: 320px; overflow-y: auto; padding: 6px; border-radius: 12px; border: 1px solid var(--border-color); background: var(--bg-sidebar); box-shadow: 0 12px 40px rgba(0,0,0,0.45); animation: modalIn .18s ease both; }
         .regen-menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: none; border-radius: 8px; background: none; color: var(--text-main); cursor: pointer; font: inherit; font-size: 0.88em; }
         .regen-menu button:hover { background: rgba(128,128,128,0.2); } .regen-menu .rm-head { padding: 6px 10px 2px; font-size: 0.75em; color: var(--text-muted); }
@@ -498,6 +503,31 @@
         .undo-btn { margin-left: auto; padding: 2px 12px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-main); color: var(--text-main); cursor: pointer; font-size: 0.95em; }
         .undo-btn:hover:not(:disabled) { background: var(--accent); color: #fff; } .undo-btn:disabled { opacity: .6; cursor: default; }
         .tool-note { color: var(--text-muted); font-style: italic; font-size: 0.9em; }
+        /* ---- ferramentas, redesenho: um cartao por chamada (estado + alvo + previa da saida), trilho vertical quando sao varias ---- */
+        details.tc-group { margin: 8px 0; } details.tc-group > summary { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-color); background: color-mix(in srgb, var(--text-main) 4%, transparent); color: var(--text-muted); font-size: .86em; }
+        details.tc-group > summary::after { content: '›'; margin-left: 2px; } details.tc-group[open] > summary { margin-bottom: 8px; }
+        .tcs-rail { margin-left: 10px; padding-left: 14px; border-left: 2px solid color-mix(in srgb, var(--text-main) 12%, transparent); display: flex; flex-direction: column; gap: 6px; }
+        details.tcs { border: 1px solid var(--border-color); border-radius: 12px; background: color-mix(in srgb, var(--text-main) 3.5%, transparent); margin: 6px 0; overflow: hidden; font-size: .86em; transition: border-color .15s, background .15s; }
+        .tcs-rail details.tcs { margin: 0; } details.tcs:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-color)); }
+        details.tcs > summary { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; list-style: none; user-select: none; } details.tcs > summary::-webkit-details-marker { display: none; }
+        details.tcs > summary::after { content: '›'; color: var(--text-muted); font-size: 1.3em; line-height: 1; transition: transform .15s; margin-left: 2px; } details.tcs[open] > summary::after { transform: rotate(90deg); }
+        .tcs-st { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; background: #2fa84f; }
+        details.tcs.err .tcs-st { background: #e5484d; } details.tcs.blk .tcs-st { background: #d29922; } details.tcs.run .tcs-st { background: transparent; }
+        .tcs-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: tcsSpin .8s linear infinite; } @keyframes tcsSpin { to { transform: rotate(360deg); } }
+        details.tcs .tc-ico { flex: none; }
+        .tcs-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+        .tcs-name { font-weight: 600; color: var(--text-main); } .tcs-target { font-family: Consolas, monospace; font-size: .92em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tcs-prev { font-size: .85em; color: color-mix(in srgb, var(--text-muted) 75%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        details.tcs.err .tcs-prev { color: #ff7b7b; } details.tcs[open] .tcs-prev { display: none; }
+        .tcs-meta { display: flex; align-items: center; gap: 8px; flex: none; font-variant-numeric: tabular-nums; } .tcs-n { color: var(--text-muted); font-size: .9em; }
+        .tcs-body { border-top: 1px solid var(--border-color); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 12px; background: color-mix(in srgb, var(--bg-main) 55%, transparent); }
+        .tcs-lbl { display: flex; align-items: center; justify-content: space-between; font-size: .78em; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
+        .tcs-copy { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 1em; border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); border-radius: 999px; padding: 1px 10px; cursor: pointer; } .tcs-copy:hover { color: var(--text-main); border-color: var(--accent); }
+        .tcs-grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; align-items: start; } .tcs-k { color: var(--text-muted); font-family: Consolas, monospace; } .tcs-v { font-family: Consolas, monospace; word-break: break-word; min-width: 0; }
+        .tcs-v.big, .tcs-out { font-family: Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; padding: 9px 11px; border-radius: 9px; background: color-mix(in srgb, var(--bg-main) 70%, #000); border: 1px solid var(--border-color); line-height: 1.45; }
+        .tcs-v.big { grid-column: 1 / -1; margin-bottom: 2px; } .tcs-out + .tcs-out { margin-top: 6px; } .tcs-out.empty { color: var(--text-muted); font-style: italic; }
+        details.tcs.err .tcs-out { border-color: color-mix(in srgb, #e5484d 50%, var(--border-color)); }
+        body.no-anim .tcs-spin { animation-duration: 2s; } @media (prefers-reduced-motion: reduce) { .tcs-spin { animation: none; } }
 
         /* Fontes (cartoes clicaveis) */
         .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: stretch; }
@@ -552,6 +582,12 @@
         .thumb button:hover { background: var(--danger); }
         .msg-images { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
         .msg-images img { max-width: 220px; max-height: 160px; border-radius: 8px; display: block; }
+        .img-ai { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: .78em; color: #f0b429; background: rgba(240,180,41,.14); border: 1px solid rgba(240,180,41,.35); margin-right: 6px; }
+        .msg-images img.zoomable { cursor: zoom-in; transition: transform .15s, filter .15s; } .msg-images img.zoomable:hover { filter: brightness(1.08); transform: scale(1.02); }
+        #img-viewer { position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; background: rgba(0,0,0,.86); animation: ovIn .18s ease both; cursor: zoom-out; }
+        #img-viewer > img { max-width: 94vw; max-height: 82vh; object-fit: contain; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.6); cursor: default; }
+        #img-viewer > div { display: flex; gap: 8px; } #img-viewer button { border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.10); color: #fff; border-radius: 22px; padding: 8px 16px; font: inherit; cursor: pointer; } #img-viewer button:hover { background: rgba(255,255,255,.2); }
+        body.no-anim #img-viewer { animation: none; }
         #drop-overlay { position: fixed; inset: 36px 0 0 0; z-index: 2500; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.6); border: 3px dashed var(--accent); font-size: 1.3em; color: #fff; pointer-events: none; }
         .attach-btn { height: 42px; width: 42px; border-radius: 50%; flex-shrink: 0; margin: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
         .attach-btn .ic { width: 18px; height: 18px; margin: 0; }
@@ -1058,7 +1094,7 @@
         body[data-ui="modern"] #settings-modal #set-general > .srv-actions { background: var(--seg-bg, rgba(128,128,128,.10)); border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent); border-radius: 18px; padding: 12px 14px; box-sizing: border-box; }
         body[data-ui="modern"] #settings-modal #set-general .btn { margin: 0; border-radius: 12px; }
         body[data-ui="modern"] #settings-modal #set-general .badge { font-weight: 500; }
-        @media (max-width: 900px) { body[data-ui="modern"] #settings-modal #set-general { grid-template-columns: minmax(0, 1fr); padding: 6px 18px 96px; } }
+        @media (max-width: 900px) { body[data-ui="modern"] #settings-modal #set-general { grid-template-columns: minmax(0, 1fr); padding: 6px 18px 96px; } }
         /* ===== celular (e iPhone/Android deitado): Configuracoes em DUAS telas: 1) lista de categorias, 2) so as opcoes da categoria (JS: setMView) ===== */
         #set-back { display: none; }
         body[data-ui="modern"] #settings-modal.set-m #set-nav { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 18px; border: 0; overflow: visible; grid-column: auto; grid-row: auto; }
@@ -1133,6 +1169,7 @@
 
         /* aba "Outros" do seletor de modelos */
         #model-options .select-option:not(.selected) { color: var(--text-main); } #model-options .select-option { gap: 8px; border-bottom: 0; }
+        .mo-ctx { flex: none; margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: .7em; white-space: nowrap; color: var(--text-muted); border: 1px solid var(--border-color); } .mo-ctx + .mo-price { margin-left: 6px; }
         .mo-price { flex: none; margin-left: auto; padding: 1px 8px; border-radius: 999px; font-size: .74em; white-space: nowrap; background: color-mix(in srgb, currentColor 14%, transparent); }
         .select-option:not(.selected) .mo-price.gratis { color: #3fb950; } .select-option:not(.selected) .mo-price.pollen { color: #d9a520; } .select-option:not(.selected) .mo-price.pago { color: #f0645a; }
         @media (hover: hover) { .select-option .mo-star:not(.on) { opacity: 0; } .select-option:hover .mo-star, .mo-star:focus-visible { opacity: .6; } }
@@ -1223,6 +1260,7 @@
     </style>
     <link rel="stylesheet" href="libs/lume-look.css">   <!-- Visual novo (Tailwind): so vale com body[data-look="tw"] -->
     <script src="libs/emoji-shortcodes.js"></script>
+    <script src="dev-flags.js"></script>
     <script src="libs/providers.js"></script>
     <script src="libs/lume-conta.js"></script>   <!-- senha das contas: precisa valer antes de carregar as conversas -->
 </head>
@@ -2138,7 +2176,7 @@
             'Resultados: o máximo que a IA pode pedir (1 a 25, padrão 8). Mais resultados deixam tudo mais lento.': 'Results: the most the AI can ask for (1 to 25, default 8). More results slow everything down.',
             'A IA grava e roda sem perguntar, menos o que é perigoso (formatar, apagar pastas do sistema, registro, desligar o PC). Não é garantia: confira o que ela faz.': 'The AI writes and runs without asking, except dangerous things (formatting, deleting system folders, registry, shutting down the PC). Not a guarantee: check what it does.',
             'Pergunta antes e vale por 10 minutos. A IA usa até 3 programas em segundo plano, com um mouse virtual, sem mexer no seu. Jogos e programas de administrador não funcionam. Para parar, mova o mouse para o canto superior esquerdo. O modelo precisa enxergar imagens.': 'Asks first and lasts 10 minutes. The AI uses up to 3 programs in the background with a virtual mouse, without touching yours. Games and admin programs do not work. To stop, move the mouse to the top-left corner. The model must see images.',
-            'Modelos': 'Models', 'Outros': 'Other', 'Modelos que o Lume ainda não reconhece direito (sem logo ou de marca nova). Alguns podem não ser de chat.': 'Models Lume does not recognize well yet (no logo or a new brand). Some may not be chat models.',
+            'Modelos': 'Models', 'Outros': 'Other', 'Marca': 'Brand', 'Qualquer marca': 'Any brand', 'Modelos que o Lume ainda não reconhece direito (sem logo ou de marca nova). Alguns podem não ser de chat.': 'Models Lume does not recognize well yet (no logo or a new brand). Some may not be chat models.',
             'Mostrar modelos pagos do Pollinations': 'Show paid Pollinations models', 'Tira o limite de preço e mostra os modelos que só aceitam pollen pago. Cada mensagem gasta o seu saldo.': 'Removes the price cap and shows models that only accept paid pollen. Each message spends your balance.', 'pago': 'paid', 'Para separar quest e pago, a chave precisa da permissão de ver o uso da conta (account:usage).': 'To split quest and paid, the key needs the account usage permission (account:usage).', 'O servidor desse provedor caiu (não é a sua chave nem o Lume). Espere um pouco ou use o mesmo modelo de outro provedor.': 'That provider’s server is down (not your key, not Lume). Wait a bit or use the same model from another provider.', 'Usar cache de prompt': 'Use prompt caching', 'Cache de prompt': 'Prompt cache', 'Nos modelos com o ícone de banco de dados, o texto repetido da conversa pode ser cobrado mais barato. Vários fazem isso sozinhos, mesmo com a caixa desligada.': 'On models with the database icon, the repeated part of the chat can be billed cheaper. Many do it on their own, even with this off.', 'Mostrar todos os modelos (destravar)': 'Show every model (unlock)', 'Todos os provedores': 'All providers', 'Destravar mostra modelos pagos, que podem gastar o seu saldo. Continuar?': 'Unlocking shows paid models, which can spend your balance. Continue?', 'Mostra a lista inteira de cada provedor marcado, sem os filtros do Lume. Entram modelos pagos (podem cobrar do seu saldo) e modelos que não funcionam no seu plano.': 'Shows the full list of each checked provider, without Lume filters. Paid models (they may spend your balance) and models your plan does not cover are included.', 'Minimizar': 'Minimize', 'Maximizar': 'Maximize', 'Fechar': 'Close',
             '📊 Desempenho': '📊 Performance', 'Status: Ocioso': 'Status: Idle', 'Palavras/s: --': 'Words/s: --',
             'Palavras/s': 'Words/s', 'N/D': 'N/A', ' (est.)': ' (est.)',
@@ -2440,6 +2478,10 @@
         }
         const trStatus = s => (String(s).startsWith('Executando: ') ? tr('Executando: {x}', { x: String(s).slice(12) }) : tr(s));
         const dispTitle = t => (!t || t === 'Novo Chat') ? tr('Novo Chat') : t;
+        function dataDeHoje() {   // o modelo nao sabe que dia e hoje: sem isso ele chuta o mes e pesquisa "noticias de junho"
+            const d = new Date(), pt = d.toLocaleString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }), iso = d.toISOString().slice(0, 10);
+            return '\n\nDATA E HORA DE HOJE (do computador do usuário): ' + pt + ' (' + iso + '). TODAY: ' + iso + '. Para "mais recentes", "hoje" ou "agora", use essa data: pesquise SEM fixar mês ou ano e prefira os resultados de data mais nova. / For "latest" or "today", do not pin a month in the search query; prefer the newest dated results.';
+        }
         function sysPrompt(isCode) {   // se o usuario nunca editou o prompt, usa o padrao do idioma atual
             const v = isCode ? config.codePrompt : config.systemPrompt, d = isCode ? DEFAULT_CODE : DEFAULT_SYS;
             return (!v || v === d.pt || v === d.en) ? d[curLang()] : v;
@@ -2531,6 +2573,7 @@
             toggle('Atualizar modelos sozinho', 'Uma vez por semana confere se saiu versão nova dos modelos baixados e atualiza.', ao.auto_update_models, async (on, el) => { const r = await post({ auto_update_models: on }); if (r.ok === undefined) el.checked = !on; }, !!auth.local);
             if (!window.__LUME_IOS) toggle('Pesquisar na web nas respostas', 'A IA pesquisa na internet quando a pergunta pede dados atuais.', config.webSearch, on => { config.webSearch = on; saveState(); });
             toggle('Verificar atualizações ao abrir', 'Avisa quando há uma versão nova.', config.autoUpdate !== false, on => { config.autoUpdate = on; saveState(); });
+            if (auth.local && navigator.userAgent.includes('Windows')) toggle('Tela cheia cobre a dock e a barra de tarefas', 'O botão de maximizar ocupa a tela inteira, deixando só 2 px embaixo para a dock/barra com auto-ocultar aparecer ao encostar o mouse. Desligado, deixa a faixa que o Windows reserva.', !!ao.maximize_full, async (on, el) => { const r = await post({ maximize_full: on }); if (r.ok === undefined) el.checked = !on; });
             toggle('Animações', 'Desligue se a interface pesar na placa de vídeo.', config.animations !== false, on => { config.animations = on; applyAnim(); }, true);
             toggle('Painel de desempenho', 'Mostra a VRAM e a velocidade no canto da tela.', config.perfEnabled, on => setPerfEnabled(on));
             toggle('Acesso pela rede (celular e amigos)', 'Deixa outros aparelhos entrarem. A senha continua exigida pela internet.', ao.remote_enabled, async (on, el) => {
@@ -2587,7 +2630,7 @@
         const OVERFLOW_OVERHEAD = 1.3, OVERFLOW_LIMIT = 0.85;   // estimativa: modelo novo ocupa gb*1.3 e o total nao deve passar de 85% da VRAM
 
         const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
-        let config = Object.assign({ theme: 'novo', systemPrompt: 'Você é um assistente direto.', codePrompt: CODE_PROMPT_DEFAULT, scale: 1, bgImage: '', bgOpacity: 0, perfEnabled: true, perfStyle: 'default', perfInterval: 50, numCtx: 4096, showCtxBar: true, lang: '', animations: true, model: 'qwen3.5:4b', webSearch: true, starToDot: true, autoStopPrev: false, autoUpdate: true, hideVramWarn: true }, load('thingmabobber_config', {}));
+        let config = Object.assign({ theme: 'novo', systemPrompt: 'Você é um assistente direto.', codePrompt: CODE_PROMPT_DEFAULT, scale: 1, bgImage: '', bgOpacity: 0, perfEnabled: !window.__LUME_WEB, perfStyle: 'default', perfInterval: 50, numCtx: 4096, showCtxBar: true, lang: '', animations: true, model: 'qwen3.5:4b', webSearch: true, starToDot: true, autoStopPrev: false, autoUpdate: true, hideVramWarn: true }, load('thingmabobber_config', {}));
         let chats = load('thingmabobber_chats', {});
         let globalMemories = load('thingmabobber_memories', []);
         let currentChatId = null, currentTab = 'chat', selectedModel = config.model, lastLocalModel = 'qwen3.5:4b', busy = false;
@@ -2608,7 +2651,8 @@
         const pxDup = m => false;   // Paxsenix mostra todos os seus modelos, mesmo os que outro provedor ja tem
         const noIcon = m => { if (!m.x) return false; if (m._ni === undefined) { try { m._ni = !brandOf(fin(m)); } catch (e) { return false; } } return m._ni; };   // modelos dos provedores extras sem logo da marca nao entram na lista
         const UNWANTED = /celeris|mythomax|isign|ising-|lfm|hermes|north-mini|riva-translate|cosmos-|dots-|grok|(^|[/:-])muse/i;   // modelos que o dono mandou tirar do seletor, venham de qual provedor vier
-        const isAvailCore = m => m.auto ? !isGuest() : UNWANTED.test(m.id) ? false : guestBlocks(m) ? false : pxDup(m) ? false : m.phone ? phoneMode() : (phoneMode() && !m.cloud ? false : (m.groq || m.or || m.cf || m.pol || m.tdc || m.vc || m.l7 || m.x || installed === null || installed.has(m.id)));   // no modo celular os locais do PC saem da lista
+        const SO_POLLI = !!window.LUME_SO_POLLI && !window.__LUME_BUILT && !window.__LUME_ANDROID && !window.__LUME_NATIVE;   // dev-flags.js: so Pollinations (nunca na versao que vai)
+        const isAvailCore = m => m.auto ? !isGuest() : (SO_POLLI && !m.pol) ? false : UNWANTED.test(m.id) ? false : guestBlocks(m) ? false : pxDup(m) ? false : m.phone ? phoneMode() : (phoneMode() && !m.cloud ? false : (m.groq || m.or || m.cf || m.pol || m.tdc || m.vc || m.l7 || m.x || installed === null || installed.has(m.id)));   // no modo celular os locais do PC saem da lista
         const isDynM = m => !!(m.x || m.pol || m.or || m.cf || m.groq || m.tdc || m.vc || m.l7);
         const isOther = m => isDynM(m) && (m.unk === true || noIcon(m));   // "Outros": modelo que nenhuma regra reconhece (ex.: minimax-h3, que e de video) ou de provedor extra sem logo da marca
         const isAvail = m => isAvailCore(m) && !isOther(m);
@@ -2779,7 +2823,7 @@
         const tabOf = id => (chats[id].tab === 'image' ? 'chat' : chats[id].tab) || 'chat';   // a aba Imagens da versao de teste virou a ferramenta de imagem: essas conversas passam para o Chat
 
         // ---------- persistencia: servidor (state.json / history.json) + copia no navegador ----------
-        let stateTimer = null, historyTimer = null;
+        let stateTimer = null, historyTimer = null, historyBusy = 0;   // historyBusy: salvamento do historico agendado ou a caminho (o recarregamento automatico espera ele acabar)
         function saveState() {
             try { localStorage.setItem('thingmabobber_config', JSON.stringify(config)); if (!(window.lumeConta && lumeConta.protegida())) localStorage.setItem('thingmabobber_memories', JSON.stringify(globalMemories)); } catch (e) {}
             clearTimeout(stateTimer);
@@ -2787,7 +2831,7 @@
         }
         function saveToStorage() {
             try { if (!(window.lumeConta && lumeConta.protegida())) localStorage.setItem('thingmabobber_chats', JSON.stringify(chats)); } catch (e) {}   // conta com senha: nada de copia no navegador
-            clearTimeout(historyTimer);
+            clearTimeout(historyTimer); historyBusy = Date.now();
             historyTimer = setTimeout(() => {
                 let body = JSON.stringify(chats);
                 if (body.length > 50e6) {   // enorme (anexos em base64): na copia do PC as imagens das conversas mais antigas saem ate caber
@@ -2795,7 +2839,7 @@
                     Object.keys(copy).sort((a, b) => a - b).forEach(id => { if (body.length <= 50e6) return; (copy[id].messages || []).forEach(m => { if (m.images && m.images.length) { m.images = []; m.imagesDropped = true; } }); body = JSON.stringify(copy); });
                     if (!historyWarned) { historyWarned = true; showInfo(tr('Histórico muito grande: as imagens das conversas mais antigas não foram guardadas no PC.'), 12000); }
                 }
-                fetch(API + '/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then(r => { if (!r.ok && !historyWarned) { historyWarned = true; showInfo(tr('Não consegui salvar o histórico no PC (grande demais ou erro). Apague conversas antigas com anexos.'), 12000); } }).catch(() => {});
+                fetch(API + '/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then(r => { if (!r.ok && !historyWarned) { historyWarned = true; showInfo(tr('Não consegui salvar o histórico no PC (grande demais ou erro). Apague conversas antigas com anexos.'), 12000); } }).catch(() => {}).finally(() => { if (historyBusy && Date.now() - historyBusy >= 250) historyBusy = 0; });
             }, 300);
         }
         let historyWarned = false;
@@ -2996,9 +3040,16 @@
         // ---------- dropdown de modelos ----------
         const fmtGB = b => (b / 1e9).toFixed(1) + ' GB';
         let lastModelSig = '';
+        function ctxBadge(n) {   // 1048576 -> "1M", 262144 -> "256K", 128000 -> "128K", 1000000 -> "1M"
+            n = +n || 0;
+            const p2 = n > 0 && (n & (n - 1)) === 0;   // potencia de 2 (32768, 262144, 1048576): 32K, 256K, 1M; o resto e decimal (128000 -> 128K)
+            if (n >= 1e6) return (p2 ? n / 1048576 : Math.round(n / 1e5) / 10) + 'M';
+            if (n >= 1000) return (p2 ? n / 1024 : Math.round(n / 1000)) + 'K';
+            return String(n);
+        }
         function sizeInfoText(m) {
             const parts = [], inf = modelInfo[m.id];
-            if (m.cloud) { parts.push(tr('nuvem'), fmtK(m.ctx) + ' ' + tr('contexto')); return parts.join(' · '); }
+            if (m.cloud) { parts.push(tr('nuvem')); if (m.ctx) parts.push(fmtK(m.ctx) + ' ' + tr('contexto')); return parts.join(' · '); }
             if (m.phone) { const v = phoneVerdict(m); return [`~${m.gb} GB ` + tr('de memória'), fmtK(m.ctx) + ' ' + tr('contexto'), tr('roda neste celular'), v === 'no' ? '⚠ ' + tr('não roda neste celular') : v === 'tight' ? '⚠ ' + tr('apertado para este celular') : ''].filter(Boolean).join(' · '); }
             const bytes = installedSize[m.id] || 0;
             parts.push(bytes ? fmtGB(bytes) : '~' + m.gb + ' GB');
@@ -3014,7 +3065,7 @@
         }
         async function fillSizeInfo(m) {   // le os detalhes reais do Ollama e atualiza so o texto de info
             const el = $('size-info'); if (!el) return;
-            el.textContent = sizeInfoText(m);
+            el.textContent = m.auto ? '' : sizeInfoText(m);
             if (m.cloud || m.phone || modelInfo[m.id]) return;
             try {
                 const inf = await (await fetch(API + '/api/model_info?name=' + encodeURIComponent(m.id))).json();
@@ -3161,7 +3212,10 @@
                 // uma etiqueta so: a da versao escolhida ou, nas outras linhas, o jeito mais barato de usar
                 const kinds = new Set(sizes.map(priceKind)), mostra = pay !== 'all' ? pay : PRICE_ORDER.find(k => kinds.has(k)), misto = pay === 'all' && kinds.size > 1 && mostra === 'gratis';
                 const tag = document.createElement('span'); tag.className = 'mo-price ' + mostra; tag.textContent = tr(misto ? 'tem grátis' : PRICE_NAME[mostra]); tag.title = tr(misto ? 'Algumas versões ou provedores são grátis, outros não' : PRICE_TITLE[mostra]);
-                if (window.lumePago && lumePago.ativo() && sizes.every(m => !lumePago.modeloLivre(m))) { const t = document.createElement('span'); t.className = 'mo-price pago'; t.textContent = '🔒 ' + sizes.map(m => lumePago.planoNecessario(m)).sort((a, b) => ['Plus', 'Super', 'Mega'].indexOf(a) - ['Plus', 'Super', 'Mega'].indexOf(b))[0]; el.appendChild(t); el.classList.add('mo-trancado'); } el.appendChild(tag);
+                if (window.lumePago && lumePago.ativo() && sizes.every(m => !lumePago.modeloLivre(m))) { const t = document.createElement('span'); t.className = 'mo-price pago'; t.textContent = '🔒 ' + sizes.map(m => lumePago.planoNecessario(m)).sort((a, b) => ['Plus', 'Super', 'Mega'].indexOf(a) - ['Plus', 'Super', 'Mega'].indexOf(b))[0]; el.appendChild(t); el.classList.add('mo-trancado'); }
+                const maxCtx = Math.max(0, ...sizes.map(m => +m.ctx || 0));   // contexto (janela) do modelo: o maior entre as versoes da familia
+                if (maxCtx) { const cx = document.createElement('span'); cx.className = 'mo-ctx'; cx.textContent = ctxBadge(maxCtx); cx.title = tr('Janela de contexto') + ': ' + maxCtx.toLocaleString() + ' tokens'; el.appendChild(cx); }
+                el.appendChild(tag);
                 const provs = [...new Set(sizes.map(providerName))];
                 el.title = [provs.slice(0, 8).join(', ') + (provs.length > 8 ? ' +' + (provs.length - 8) : ''), sizes.some(m => m.vision) ? tr('Aceita imagens') : ''].filter(Boolean).join('\n');
                 el.onclick = () => { if (!el.classList.contains('disabled')) selectFamily(fam); };
@@ -3189,12 +3243,16 @@
                     const rep = k.pk === cur.pk ? cur : bestVariant(k.items), kinds = new Set(k.items.map(kindOf));
                     return { value: rep.id, label: rep.klabel + ' · ' + tr(PRICE_NAME[PRICE_ORDER.find(x => k.items.some(m => priceKind(m) === x))]) + (phoneBlocked(rep) ? ' ✕' : '') + (window.lumePago && k.items.every(m => !lumePago.modeloLivre(m)) ? ' · 🔒 ' + lumePago.planoNecessario(rep) : ''), tri: rep.heavy ? tr('pesado: pode ficar lento no seu PC') : '', disabled: phoneBlocked(rep), color: kinds.has('local') ? 'var(--k-local)' : kinds.has('cloud') ? 'var(--k-cloud)' : 'var(--k-paid)' };
                 }), cur.id, v => pickSize(v), tr('Parâmetros'));
-                const info = document.createElement('span'); info.className = 'size-info'; info.id = 'size-info'; info.dataset.id = cur.id; info.textContent = sizeInfoText(cur);
+                const info = document.createElement('span'); info.className = 'size-info'; info.id = 'size-info'; info.dataset.id = cur.id; info.textContent = cur.auto ? '' : sizeInfoText(cur);
                 const marcaG = fin(cur).grp, ligado = !!(config.autoMarca || {})[marcaG];
                 if (!cur.auto) {   // Auto desta marca: o Lume escolhe a versao e o provedor a cada pedido
                     const au = document.createElement('button'); au.type = 'button'; au.className = 'mo-tab mo-auto' + (ligado ? ' on' : ''); au.textContent = 'Auto'; au.setAttribute('aria-pressed', String(ligado)); au.title = tr('O Lume escolhe a versão e o provedor desta marca a cada pedido');
                     au.onclick = e => { e.stopPropagation(); config.autoMarca = Object.assign({}, config.autoMarca, { [marcaG]: !ligado }); saveState(); renderModelOptions(); };
                     row.append(lab, au); if (!ligado) { row.appendChild(sel); row.appendChild(providerSelect(variants, cur)); }
+                } else {   // Lume Auto: escolher uma marca troca para o "Auto" dela
+                    lab.textContent = tr('Marca');
+                    const marcas = [...famsMain.entries()].filter(([g]) => g !== 'lume-auto').map(([g, s]) => ({ value: g, label: (s.find(m => m.rec) || s[0]).base })).sort((a, b) => a.label.localeCompare(b.label));
+                    row.append(lab, miniSelect([{ value: '', label: tr('Qualquer marca') }, ...marcas], '', g => { if (!g) return; config.autoMarca = Object.assign({}, config.autoMarca, { [g]: true }); saveState(); selectFamily(g); }, tr('Marca')));
                 }
                 if (sizes.some(m => m.cloud) && sizes.some(m => !m.cloud)) {   // familia com versao local e na nuvem (ex.: Nemotron): casa = local, nuvem = nuvem
                     const mi = document.createElement('img'); mi.className = 'ic'; mi.style.margin = '0'; mi.src = cur.cloud ? 'icons/cloud.png' : 'icons/house.svg';
@@ -3240,7 +3298,9 @@
             updateCtxBar();
         }
         // gratis | pollen (as moedas das missoes pagam) | pago (so dinheiro)
-        const priceKind = m => !m.paid ? 'gratis' : m.pol && !m.paidOnly ? 'pollen' : 'pago';
+        // Ollama nuvem nao conta como gratis
+        const isOllamaCloud = m => !!(m.cloud && !m.auto && !m.phone && !m.x && !m.vc && !m.l7 && !m.tdc && !m.pol && !m.groq && !m.cf && !m.or);
+        const priceKind = m => isOllamaCloud(m) ? 'pago' : !m.paid ? 'gratis' : m.pol && !m.paidOnly ? 'pollen' : 'pago';
         const PRICE_ORDER = ['gratis', 'pollen', 'pago'], PRICE_NAME = { gratis: 'grátis', pollen: 'pollen', pago: 'só pago' };
         const PRICE_TITLE = { gratis: 'Não gasta nada', pollen: 'Gasta pollen: o das missões serve', pago: 'Só funciona com saldo comprado' };
         // ---------- tipos: local = azul, nuvem gratis = cinza, pago (gasta pollen) = amarelo
@@ -3260,9 +3320,9 @@
         const provWarn = m => !m.pol ? '' : (m.success != null ? m.success < 80 : m.health === 'down') ? tr('instável') + (m.success != null ? ': ' + tr('só {p}% dos pedidos deram certo', { p: Math.round(m.success) }) : '') : m.warn ? tr(m.warn) : '';
         function triIcon(tip) { const s = document.createElement('span'); s.textContent = ' ⚠'; s.title = tip; s.style.cssText = 'cursor:help'; return s; }
         // qual provedor usar por padrao: o que voce escolheu antes; senao local > nuvem do Ollama > Cloudflare > OpenRouter > Pollinations gratis (se estiver bem) > Pollinations pago mais barato > gratis instavel
-        const variantRank = m => m.prio ? -100 : isLocalM(m) ? 0 : m.x ? 3.5 : m.vc ? 3.2 : m.l7 ? 3.4 : m.tdc ? 12 : (!m.or && !m.cf && !m.pol) ? 1 : m.cf ? 2 : m.or ? 3 : !m.pol ? 4 : m.free ? 5 : 10 + pollenPerMsg(m) * 1000;   // o padrao e sempre o mais barato, sem olhar a estabilidade: se falhar, o Lume troca para o proximo
+        const variantRank = m => m.prio ? -100 : isLocalM(m) ? 0 : isOllamaCloud(m) ? 11 : m.x ? 3.5 : m.vc ? 3.2 : m.l7 ? 3.4 : m.tdc ? 12 : (!m.or && !m.cf && !m.pol) ? 1 : m.cf ? 2 : m.or ? 3 : !m.pol ? 4 : m.free ? 5 : 10 + pollenPerMsg(m) * 1000;   // o padrao e sempre o mais barato, sem olhar a estabilidade: se falhar, o Lume troca para o proximo
         const bestVariant = items => items.find(m => (config.provPref || {})[m.grp + '|' + m.pk] === m.id) || [...items].sort((a, b) => variantRank(a) - variantRank(b))[0];
-        const costRank = m => (m.prio ? -100 : 0) + (m.pol && !m.free ? pollenPerMsg(m) : 0) + (m.tdc ? 0.001 : 0);   // ordem de reserva: gratis primeiro, depois do mais barato ao mais caro
+        const costRank = m => (m.prio ? -100 : 0) + (m.pol && !m.free ? pollenPerMsg(m) : 0) + (m.tdc ? 0.001 : 0) + (isOllamaCloud(m) ? 1 : 0);   // ordem de reserva: gratis primeiro, depois do mais barato ao mais caro
         function fallbackChain(m, tab) {   // se o provedor escolhido falhar: os outros provedores do MESMO modelo (menos o local), do mais barato ao mais caro
             fin(m); return MODELS.filter(x => x !== m && fin(x).grp === m.grp && x.pk === m.pk && !isLocalM(x) && !x.phone && x.tabs.includes(tab) && isAvail(x)).sort((a, b) => costRank(a) - costRank(b));
         }
@@ -3825,7 +3885,7 @@
             addMessageToUI('ai', WELCOMES[curLang()][chats[id].welcome], { welcome: true, animate: false });
             stickBottom = true;
             const g = gens[id];   // se este chat esta gerando em segundo plano, volta a mostrar a resposta que chega
-            (g && g.view ? g.view : chats[id].messages).forEach((m, i) => marcaAutoDe(m, addMessageToUI(m.role, m.content, { animate: false, index: i, vars: m.vars, vi: m.vi, images: m.images, imgModel: m.imgModel, imgPrompt: m.imgPrompt, imgTitle: m.imgTitle, imgSize: m.imgSize, imgGone: m.imgNotes ? (m.imgGone || 1) : 0, files: m.files, sources: m.sources, memSuggest: m.memSuggest, count: m.count, model: m.role === 'ai' ? m.model : undefined, tps: m.tps, pollen: m.pollen, credits: m.credits, usd: m.usd })));
+            (g && g.view ? g.view : chats[id].messages).forEach((m, i) => marcaAutoDe(m, addMessageToUI(m.role, m.content, { animate: false, index: i, vars: m.vars, vi: m.vi, images: m.images, imgModel: m.imgModel, imgAi: m.imgAi, imgPrompt: m.imgPrompt, imgTitle: m.imgTitle, imgSize: m.imgSize, imgGone: m.imgNotes ? (m.imgGone || 1) : 0, files: m.files, sources: m.sources, memSuggest: m.memSuggest, count: m.count, model: m.role === 'ai' ? m.model : undefined, tps: m.tps, pollen: m.pollen, credits: m.credits, usd: m.usd })));
             if (g) { g.aiDiv.classList.add('noanim'); chatBox.appendChild(g.aiDiv); }
             renderQueued(id);
             chatBox.scrollTop = chatBox.scrollHeight; pinBottom();
@@ -3880,9 +3940,10 @@
             if (opts.html) span.innerHTML = text; else span.innerHTML = (role === 'ai' && !opts.welcome) ? renderRichFinal(text) : fmt(text);
             if (opts.images && opts.images.length) {
                 const box = document.createElement('div'); box.className = 'msg-images';
-                opts.images.forEach(src => { const im = document.createElement('img'); im.src = src; box.appendChild(im); });
+                opts.images.forEach(src => { const im = document.createElement('img'); im.src = src; im.className = 'zoomable'; im.title = tr('Clique para ver grande'); im.onclick = () => viewImage(src, opts.images); box.appendChild(im); });
                 if (role === 'ai' && opts.imgModel) {   // imagem gerada pelo /imagem: salvar e gerar de novo (o texto "[Imagem gerada: ...]" so serve ao contexto dos modelos: nao aparece)
                     const act = document.createElement('div'); act.className = 'img-act';
+                    if (opts.imgAi) { const ai = document.createElement('span'); ai.className = 'img-ai'; ai.textContent = '★ ' + tr('escolhido pela IA') + (opts.imgTitle ? ' · ' + opts.imgTitle : ''); ai.title = tr('A IA escolheu este modelo de imagem'); act.appendChild(ai); }
                     const sv = document.createElement('button'); sv.type = 'button'; sv.textContent = '⬇ ' + tr('Salvar'); sv.onclick = () => saveImage(opts.images[opts.images.length - 1]);
                     act.appendChild(sv);
                     const ed = document.createElement('button'); ed.type = 'button'; ed.textContent = '✨ ' + tr('Editar'); ed.onclick = ev => { ev.stopPropagation(); openImgTools(opts.images[opts.images.length - 1], ed); }; act.appendChild(ed);
@@ -3932,8 +3993,10 @@
         function addNote(text) { return addMessageToUI('note', text); }
 
         // ---------- sugestao de memoria: a IA pode terminar a resposta com [[lembrar: fato]]; a tag some do texto e a interface pergunta se quer guardar ----------
+        // alguns provedores respondem "recarregue sua conta" como se fosse a resposta do modelo: vale como erro
+        const isProviderNotice = t => t.length < 500 && /^\s*sorry,[\s\S]{0,120}accounts that have not been recharged|increase the free quota after recharging/i.test(t);
         const MEM_RE = /\[\[\s*(?:lembrar|remember)\s*:\s*([^\]]{3,300}?)\s*\]\]/gi;
-        const IMG_RE = /\[\[\s*(imagem|image|editar|edit)\s*:\s*([\s\S]*?)\]\]/gi;   // ferramenta de imagem da IA
+        const IMG_RE = /\[\[\s*(imagem|image|editar|edit)(?:\s*@\s*([^\s:\]]+))?\s*:\s*([\s\S]*?)\]\]/gi;   // ferramenta de imagem da IA
         const IMG_SYS = 'FERRAMENTA DE IMAGEM (embutida no Lume): você pode criar e editar imagens. Quando o usuário pedir uma imagem (desenhar, gerar, ilustrar, logo, arte, foto...), escreva uma frase curta e termine com UMA linha no formato [[imagem: descrição detalhada em inglês, com estilo, cores e composição]]. Para alterar a última imagem da conversa (trocar o fundo, mudar o estilo, melhorar), termine com [[editar: instrução em inglês]]. O Lume pergunta ao usuário qual modelo usar e mostra a imagem na conversa. Não invente links de imagem e não diga que não consegue gerar imagens; só use isso quando o usuário realmente quiser uma imagem.';
         const stripMem = t => t.replace(MEM_RE, '').replace(IMG_RE, '').replace(/\[\[\s*(?:i|e)[a-z]*\s*:?[^\]]*$/i, '').replace(/\[\[\s*(?:l|r)[a-z]*\s*:?[^\]]*$/i, '').replace(/\s+$/, '');   // a segunda parte esconde a tag ainda incompleta enquanto chega
         function memFacts(t) { const out = []; t.replace(MEM_RE, (m, f) => { f = f.trim(); if (f && !out.includes(f) && !globalMemories.includes(f)) out.push(f); return m; }); return out.slice(0, 2); }
@@ -3997,12 +4060,40 @@
             return `<span class="tc-ico"><svg viewBox="0 0 24 24" aria-hidden="true">${TC_ICONS[k]}</svg></span>`;
         }
         function callHtml(c) {
-            const a = c.args || {}, arg = a.command ?? a.path ?? a.query ?? a.url ?? a.name ?? '';
+            const a = c.args || {}; let arg = a.command ?? a.path ?? a.query ?? a.url ?? a.name ?? '';
+            const full = Object.keys(a).length ? JSON.stringify(a, null, 1) : '';
+            if (arg === '' && full) arg = Object.entries(a).map(([k, v]) => k + ': ' + (typeof v === 'string' ? v : JSON.stringify(v))).join(' · ').replace(/\s+/g, ' ').slice(0, 220);   // ferramentas com outros nomes de argumento (mcp__*, launch_app, ...): mostra o que foi chamado
             if (c.name === 'update_plan' && window.lumePlanHtml) return lumePlanHtml(a);
             if (c.name === 'ask_user') return `<div class="tool-call">${tcIcon(c.name)}<span class="tc-name">${esc(tr('Pergunta'))}</span><code>${esc((Array.isArray(a.questions) ? a.questions : []).map(q => q && q.question).join(' · '))}</code></div>`;
             const pre = c.name === 'cmd' ? '$ ' : c.name === 'powershell' ? 'PS> ' : '';
             const extra = c.name === 'edit_file' && a.old != null ? ' (' + tr('{n} caracteres', { n: String(a.old).length }) + ' → ' + tr('{n} caracteres', { n: String(a.new == null ? '' : a.new).length }) + ')' : c.name === 'write_file' && a.content != null ? ' (' + tr('{n} caracteres', { n: String(a.content).length }) + ')' : '';
-            return `<div class="tool-call">${tcIcon(c.name)}<span class="tc-name">${esc(c.name)}</span><code>${esc(pre + String(arg) + extra)}</code></div>`;
+            return `<div class="tool-call" title="${esc(full.slice(0, 1500))}">${tcIcon(c.name)}<span class="tc-name">${esc(c.name)}</span><code>${esc(pre + String(arg) + extra)}</code></div>`;
+        }
+        // ---- cartao unico por chamada de ferramenta (chamada + resultado juntos): estado, alvo, resumo da saida, entrada e saida abrem ao clicar ----
+        function stepHtml(c, body, state) {   // state: 'run' (sem resultado ainda) | 'ok' | 'err' | 'blk'
+            const a = c.args || {}, name = c.name;
+            let target = a.command ?? a.path ?? a.query ?? a.url ?? a.name ?? '';
+            if (target === '' && Object.keys(a).length) target = Object.entries(a).map(([k, v]) => k + ': ' + (typeof v === 'string' ? v : JSON.stringify(v))).join(' · ').replace(/\s+/g, ' ');
+            target = String(target).replace(/\s+/g, ' ').trim().slice(0, 200);
+            let undoId = null, diff = null, txt = '';
+            if (body != null) {
+                body = body.replace(/\s*\[undo:([0-9a-f]{8})\]/, (m, id) => { undoId = id; return ''; });
+                body = body.replace(/\n?```diff\n([\s\S]*?)\n```/, (m, d) => { diff = d; return ''; });
+                txt = body.trim();
+            }
+            const lines = txt ? txt.split('\n').length : 0, first = txt.split('\n').find(l => l.trim()) || '';
+            const nl = s => (s == null || s === '' ? 0 : String(s).split('\n').length);
+            const add = name === 'write_file' ? nl(a.content) : name === 'edit_file' ? nl(a.new) : 0, del = name === 'edit_file' ? nl(a.old) : 0;
+            const stIcon = { run: '<i class="tcs-spin"></i>', ok: '✓', err: '✕', blk: '⊘' }[state];
+            const meta = (add ? `<span class="tc-add">+${add}</span>` : '') + (del ? `<span class="tc-del">−${del}</span>` : '') + (!add && !del && lines > 1 ? `<span class="tcs-n">${lines} ${esc(tr('linhas'))}</span>` : '') + (state === 'blk' ? `<span class="tcs-n">${esc(tr('bloqueada'))}</span>` : '');
+            const undo = undoId && auth.local ? `<button class="undo-btn" data-undo="${undoId}">${esc(tr('Desfazer'))}</button>` : '';
+            const pre = name === 'cmd' ? '$ ' : name === 'powershell' ? 'PS> ' : '';
+            // entrada: cada argumento numa linha; textos grandes (conteudo de arquivo, old/new) ficam em blocos rolaveis
+            const kv = Object.entries(a).map(([k, v]) => { const s = typeof v === 'string' ? v : JSON.stringify(v, null, 1); return s.length > 90 || s.includes('\n') ? `<div class="tcs-k">${esc(k)}</div><div class="tcs-v big">${esc(s.slice(0, 4000))}${s.length > 4000 ? '…' : ''}</div>` : `<div class="tcs-k">${esc(k)}</div><div class="tcs-v">${esc(s)}</div>`; }).join('');
+            const entrada = kv ? `<div class="tcs-sec"><div class="tcs-lbl">${esc(tr('Entrada'))}</div><div class="tcs-grid">${kv}</div></div>` : '';
+            const saida = (txt || diff) ? `<div class="tcs-sec"><div class="tcs-lbl">${esc(tr('Saída'))}<button type="button" class="tcs-copy" data-copy="1">${esc(tr('Copiar'))}</button></div>` + (txt ? `<div class="tcs-out">${esc(txt)}</div>` : '') + (diff ? `<div class="tcs-out diff">${colorDiff(diff)}</div>` : '') + '</div>' : (state === 'run' ? '' : `<div class="tcs-sec"><div class="tcs-lbl">${esc(tr('Saída'))}</div><div class="tcs-out empty">${esc(tr('(sem saída)'))}</div></div>`);
+            const open = (state === 'err' || diff) ? ' open' : '';
+            return `<details class="tcs ${state}"${open}><summary>${'<span class="tcs-st">' + stIcon + '</span>'}${tcIcon(name)}<span class="tcs-main"><span class="tcs-name">${esc(name)}</span><span class="tcs-target">${esc(pre + target)}</span>${state !== 'run' && first && !diff && lines > 0 ? `<span class="tcs-prev">${esc(first.slice(0, 140))}</span>` : ''}</span><span class="tcs-meta">${meta}${undo}</span></summary><div class="tcs-body">${entrada}${saida}</div></details>`;
         }
         function colorDiff(d) {
             return d.split('\n').map(l => { const c = /^(\+\+\+|---)/.test(l) ? 'd-meta' : l.startsWith('@@') ? 'd-hunk' : l.startsWith('+') ? 'd-add' : l.startsWith('-') ? 'd-del' : ''; return c ? `<span class="${c}">${esc(l)}</span>` : esc(l) + '\n'; }).join('');
@@ -4287,27 +4378,65 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         }
         function renderRich(text) {
             if (!text.includes('$$[') && !/\[(?:resultado de|result of) \w+\]/.test(text)) return richPart(text) || fmt(text);
-            let out = '', i = 0, m; const re = /\$\$\s*\[|\[(?:resultado de|result of) (\w+)\]\n/g;
+            let out = '', i = 0, m, grp = [], calls = 0, pend = []; const re = /\$\$\s*\[|\[(?:resultado de|result of) (\w+)\]\n/g;
+            let info = [];   // o que cada chamada do grupo fez (para o resumo: comandos, arquivos criados/editados, bloqueadas, linhas)
+            const resumo = list => {   // "Executou 2 comandos, criou ui_flow.py, 1 bloqueada +55"
+                const base = p => String(p || '').split(/[\\/]/).pop(), nl = s => (s == null || s === '' ? 0 : String(s).split('\n').length);
+                const W = list.filter(x => x.name === 'write_file'), E = list.filter(x => x.name === 'edit_file'), RD = list.filter(x => x.name === 'read_file' || x.name === 'list_files'), WEB = list.filter(x => x.name === 'search_web' || x.name === 'read_url');
+                const cmds = list.length - W.length - E.length - RD.length - WEB.length, blocked = list.filter(x => x.blocked).length;
+                const names = xs => { const u = [...new Set(xs.map(x => base((x.args || {}).path)).filter(Boolean))]; return u.length <= 2 ? u.join(', ') : tr('{n} arquivos', { n: u.length }); };
+                const parts = [];
+                if (cmds > 0) parts.push(tr(cmds === 1 ? 'Executou 1 comando' : 'Executou {n} comandos', { n: cmds }));
+                if (RD.length) parts.push(tr(RD.length === 1 ? 'leu 1 arquivo' : 'leu {n} arquivos', { n: RD.length }));
+                if (WEB.length) parts.push(tr(WEB.length === 1 ? 'pesquisou 1 vez' : 'pesquisou {n} vezes', { n: WEB.length }));
+                if (W.length) parts.push(tr('criou') + ' ' + names(W));
+                if (E.length) parts.push(tr('editou') + ' ' + names(E));
+                if (blocked) parts.push(tr(blocked === 1 ? '1 bloqueada' : '{n} bloqueadas', { n: blocked }));
+                let text = parts.length ? parts.join(', ') : tr('Executou {n} comandos', { n: list.length });
+                text = text.charAt(0).toUpperCase() + text.slice(1);
+                const add = W.reduce((n, x) => n + nl((x.args || {}).content), 0) + E.reduce((n, x) => n + nl((x.args || {}).new), 0), del = E.reduce((n, x) => n + nl((x.args || {}).old), 0);
+                return esc(text) + (add ? ' <span class="tc-add">+' + add + '</span>' : '') + (del ? ' <span class="tc-del">−' + del + '</span>' : '');
+            };
+                        const flush = () => {
+                if (!grp.length) return '';
+                const items = grp.map((g, k) => typeof g === 'string' ? g : stepHtml(g.c, g.body, g.state === 'run' && k < grp.length - 1 && g.body == null ? 'ok' : g.state));
+                const running = grp.some(g => typeof g !== 'string' && g.state === 'run');
+                const h = grp.length === 1 && typeof grp[0] !== 'string' ? items[0] : '<details class="tc-group"' + (running ? ' open' : '') + '><summary>' + resumo(info) + '</summary><div class="tcs-rail">' + items.join('') + '</div></details>';
+                grp = []; info = []; calls = 0; pend = []; return h;
+            };
+            const gap = (a, b) => { const seg = text.slice(a, b); return seg.trim() ? flush() + richPart(seg) : ''; };   // texto entre ferramentas fecha o grupo
             while ((m = re.exec(text))) {
                 if (m.index < i) continue;
                 if (m[0].startsWith('$$')) {
                     const c = parseCallAt(text, m.index);
                     if (!c) {   // chamada ainda chegando (o JSON nao fechou): em vez do texto cru, um cartao "executando"; o texto fica numa seta (aparece inteiro quando fecha)
                         const hd = text.slice(m.index).match(/^\$\$\s*\[\s*(?:TOOL\s*[:\s]\s*)?(\w+)[^\]\n]*\]?\s*(?=\{|$)/i);
-                        if (hd && hd[1] && !/^(?:resultado|result)$/i.test(hd[1])) { out += richPart(text.slice(i, m.index)) + livePreviewHtml(hd[1].toLowerCase(), text.slice(m.index + hd[0].length)); i = text.length; break; }
+                        if (hd && hd[1] && !/^(?:resultado|result)$/i.test(hd[1])) { out += gap(i, m.index) + flush() + livePreviewHtml(hd[1].toLowerCase(), text.slice(m.index + hd[0].length)); i = text.length; break; }
                         continue;
                     }
-                    out += richPart(text.slice(i, m.index)) + callHtml(c); i = re.lastIndex = c.end;
+                    out += gap(i, m.index); if (c.name === 'update_plan' || c.name === 'ask_user') grp.push(callHtml(c)); else { grp.push({ c, state: 'run', body: null }); pend.push(grp.length - 1); } info.push({ name: c.name, args: c.args || {}, blocked: false }); calls++; i = re.lastIndex = c.end;
                 } else {
                     let endIdx = -1, endLen = 0;
                     for (const em of ['\n[/resultado]', '\n[/result]']) { const p = text.indexOf(em, re.lastIndex); if (p !== -1 && (endIdx === -1 || p < endIdx)) { endIdx = p; endLen = em.length; } }
-                    out += richPart(text.slice(i, m.index));
-                    if (endIdx === -1) { out += `<div class="tool-call running">${tcIcon(m[1])}<span class="tc-name">${esc(m[1])}</span><code>…</code></div>`; i = text.length; break; }   // resultado ainda chegando
-                    out += resultHtml(m[1], text.slice(re.lastIndex, endIdx)); i = re.lastIndex = endIdx + endLen;
+                    out += gap(i, m.index);
+                    if (endIdx === -1) { out += flush(); i = text.length; break; }   // resultado ainda chegando
+                    {
+                        const body = text.slice(re.lastIndex, endIdx), pi = pend.findIndex(ix => grp[ix].c.name === String(m[1]).toLowerCase()), last = info[info.length - 1];
+                        const blk = /^\s*(?:Erro|Error)?:?\s*[^\n]{0,80}(?:bloquead|negad|recusad|n[aã]o permitid|denied|blocked|refused)/i.test(body);
+                        if (blk && last) last.blocked = true;
+                        if (pi !== -1) { const g = grp[pend[pi]]; pend.splice(pi, 1); g.body = body; g.state = blk ? 'blk' : /^\s*(Erro|Error)\b/.test(body) ? 'err' : 'ok'; }
+                        else grp.push(resultHtml(m[1], body));
+                    }
+                    i = re.lastIndex = endIdx + endLen;
                 }
             }
-            return out + richPart(text.slice(i));
+            return out + flush() + richPart(text.slice(i));
         }
+        chatBox.addEventListener('click', e => {   // "Copiar" da saida de uma ferramenta
+            const b = e.target.closest('.tcs-copy'); if (!b) return; e.preventDefault(); e.stopPropagation();
+            const o = b.closest('.tcs-sec').querySelector('.tcs-out'); if (!o) return;
+            copyText(o.textContent); const t = b.textContent; b.textContent = tr('Copiado ✓'); setTimeout(() => { b.textContent = t; }, 1200);
+        });
         chatBox.addEventListener('click', async e => {   // botao "Desfazer" dos cartoes de write_file
             const b = e.target.closest('.undo-btn'); if (!b) return;
             e.preventDefault(); e.stopPropagation(); b.disabled = true;
@@ -4510,7 +4639,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         // ---- fila: mensagens enviadas enquanto a IA responde esperam a vez (aparecem pontilhadas e podem ser apagadas antes de a IA ver)
         function queuedBubble(chatId, item) {
             const div = document.createElement('div'); div.className = 'msg user queued noanim'; div.dataset.q = item.id;
-            const tag = document.createElement('span'); tag.className = 'q-tag'; tag.textContent = '⏳ ' + tr('Na fila: a IA ainda não viu esta mensagem');
+            const tag = document.createElement('span'); tag.className = 'q-tag'; tag.textContent = '⏳ ' + tr(item.injecting ? 'Entra assim que a ferramenta atual terminar' : 'Na fila: a IA ainda não viu esta mensagem');
             const span = document.createElement('span'); span.className = 'final-text'; span.innerHTML = fmt((attachNote(item) + item.text).trim());
             const bar = document.createElement('div'); bar.className = 'msg-actions';
             const del = document.createElement('button'); del.className = 'copy-btn'; del.type = 'button'; del.title = tr('Tirar da fila'); del.innerHTML = '<img class="ic" src="icons/trash.png">'; del.onclick = () => removeQueued(chatId, item.id);
@@ -4535,7 +4664,8 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         }
         function runNext(chatId) {
             const q = queues[chatId]; if (!q || !q.length || !chats[chatId]) return;
-            const item = q.shift(); if (!q.length) delete queues[chatId];
+            const items = q.splice(0); delete queues[chatId];   // tudo que esta na fila vai junto, numa mensagem so
+            const item = items.length === 1 ? items[0] : Object.assign({}, items[0], { text: items.map(x => x.text).join('\n\n'), images: items.flatMap(x => x.images || []), files: items.flatMap(x => x.files || []) });
             startTurn(chatId, item);
         }
         function restoreQueue(chatId) {   // deu erro: devolve o que estava na fila para a caixa de texto em vez de perder
@@ -4586,6 +4716,18 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         const EDIT_STYLES = [['Anime', 'Redraw this image in a polished anime style, keeping the same subject and composition.'], ['Pintura a óleo', 'Repaint this image as a classic oil painting with visible brush strokes, keeping the same subject and composition.'], ['3D (estilo animação)', 'Turn this image into a 3D animated-movie style render, keeping the same subject and composition.'], ['Pixel art', 'Convert this image to detailed pixel art, keeping the same subject and composition.'], ['Aquarela', 'Repaint this image as a soft watercolor illustration, keeping the same subject and composition.'], ['Desenho a lápis', 'Redraw this image as a detailed pencil sketch, keeping the same subject and composition.']];
         function closeImgMenu() { const m = document.querySelector('.img-menu'); if (m) m.remove(); }
         document.addEventListener('click', e => { if (!e.target.closest('.img-menu')) closeImgMenu(); });
+        function viewImage(src, all) {   // visualizador: imagem grande, setas para as outras da mensagem, Salvar, fecha com clique fora, X ou Esc
+            if (document.getElementById('img-viewer')) return;
+            let i = Math.max(0, (all || [src]).indexOf(src)); const list = all && all.length ? all : [src];
+            const ov = document.createElement('div'); ov.id = 'img-viewer';
+            const im = document.createElement('img'), bar = document.createElement('div'), close = () => { document.removeEventListener('keydown', key); ov.remove(); };
+            const btn = (txt, tip, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = tip; b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
+            const show = () => { im.src = list[i]; prev.style.display = next.style.display = list.length > 1 ? '' : 'none'; };
+            const prev = btn('‹', tr('Anterior'), () => { i = (i - 1 + list.length) % list.length; show(); }), next = btn('›', tr('Próxima'), () => { i = (i + 1) % list.length; show(); });
+            const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft' && list.length > 1) prev.click(); else if (e.key === 'ArrowRight' && list.length > 1) next.click(); };
+            bar.append(prev, next, btn('⬇ ' + tr('Salvar'), tr('Salvar'), () => saveImage(list[i])), btn('✕', tr('Fechar'), close));
+            im.onclick = e => e.stopPropagation(); ov.onclick = close; ov.append(im, bar); document.body.appendChild(ov); document.addEventListener('keydown', key); show();
+        }
         function openImgTools(src, btn) {
             closeImgMenu();
             const cid = currentChatId, m = document.createElement('div'); m.className = 'img-menu';
@@ -4622,7 +4764,15 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
             const d = await r.json().catch(() => ({})); if (!d.image) throw new Error(d.error || ('HTTP ' + r.status)); return d.image;
         }
-        function imgCalls(t) { const out = []; String(t || '').replace(IMG_RE, (m, k, pr) => { pr = pr.trim(); if (pr && out.length < 2) out.push({ edit: /^(editar|edit)$/i.test(k), prompt: pr }); return m; }); return out; }
+        async function imgSysText() {   // texto da ferramenta de imagem para a IA: com a lista de modelos, ela mesma escolhe (o Lume mostra "escolhido pela IA")
+            let list = null; try { list = await lumeImage.models(); } catch (e) { /* sem lista: a IA so descreve e voce escolhe na janela */ }
+            const ok = (list || []).filter(m => !m.paid && m.status !== 'down').slice(0, 12);
+            if (!ok.length) return IMG_SYS;
+            const linhas = ok.map(m => '- ' + m.id + ' (' + m.title + (m.edit ? ', edita' : '') + '): ' + String(m.desc || '').replace(/\s+/g, ' ').slice(0, 70)).join('\n');
+            return IMG_SYS.replace('O Lume pergunta ao usuário qual modelo usar e mostra a imagem na conversa.', 'O Lume mostra a imagem na conversa.') +
+                ' VOCÊ ESCOLHE O MODELO de imagem: coloque o id exato depois de @ — [[imagem @ID: descrição]] ou [[editar @ID: instrução]] (para editar só serve modelo marcado "edita"). Escolha pelo que o pedido precisa (foto realista, ilustração, texto na imagem, velocidade). Modelos disponíveis agora:\n' + linhas;
+        }
+        function imgCalls(t) { const out = []; String(t || '').replace(IMG_RE, (m, k, mid, pr) => { pr = pr.trim(); if (pr && out.length < 2) out.push({ edit: /^(editar|edit)$/i.test(k), prompt: pr, model: mid || '' }); return m; }); return out; }
         async function generateImage(chatId, ch) {   // /imagem: ch = { model, title, size, prompt } ja escolhido na janela
             const chat = chats[chatId]; if (!chat || !ch || !ch.prompt) return;
             if (imgGen[chatId]) { showInfo(tr('Espere a imagem anterior terminar.')); return; }
@@ -4643,6 +4793,15 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             const ch = await lumeImage.pick({ kind: 'cmd', prompt: raw.replace(/^\/(?:imagem|image|img)\s*/i, '').trim() }); if (!ch) return;
             generateImage(chatId, ch);
         }
+        function imgStatus(chatId, idx, title) {   // "Gerando imagem... modelo · 8 s" dentro da resposta, como o "Pensando 12 s" (some quando a imagem chega ou falha)
+            if (chatId !== currentChatId) return () => {};
+            const div = [...chatBox.querySelectorAll('.msg')].find(d => d.dataset.idx !== undefined && +d.dataset.idx === idx); if (!div) return () => {};
+            const st = document.createElement('div'); st.className = 'msg-status img-wait'; st.innerHTML = '<span class="pulse"></span><span class="st-text"></span>';
+            const ref = div.querySelector('.msg-actions'); if (ref) div.insertBefore(st, ref); else div.appendChild(st);
+            const t0 = Date.now(), paint = () => { st.querySelector('.st-text').textContent = '🎨 ' + tr('Gerando imagem…') + ' ' + title + ' · ' + Math.round((Date.now() - t0) / 1000) + ' s'; };
+            paint(); const iv = setInterval(() => { if (!st.isConnected) clearInterval(iv); else paint(); }, 1000); stickBottom = true; followBottom();
+            return () => { clearInterval(iv); st.remove(); };
+        }
         async function runImageCalls(chatId, idx, calls) {   // a IA pediu a ferramenta: pergunta o modelo (uma janela por pedido) e poe a imagem na resposta dela
             const chat = chats[chatId]; if (!chat || !window.lumeImage) return;
             for (const c of calls) {
@@ -4650,16 +4809,23 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                 const redraw = () => { saveToStorage(); if (chatId === currentChatId) { loadChat(chatId); stickBottom = true; scrollToEnd(); } };
                 const src = c.edit ? lastImage(chat) : '';
                 if (c.edit && !src) { msg.content += '\n\n⚠️ ' + tr('Não há nenhuma imagem na conversa para editar.'); redraw(); continue; }
-                const ch = await lumeImage.pick({ kind: c.edit ? 'edit' : 'ai', prompt: c.prompt });
+                let ch = null;
+                if (c.model) {   // a IA escolheu o modelo: confere se existe e serve (edita, se for edicao); se sim, nao precisa da janela
+                    try {
+                        const lst = await lumeImage.models(), mm = lst.find(x => x.id === c.model || x.id.endsWith('/' + c.model) || x.title.toLowerCase() === String(c.model).toLowerCase());
+                        if (mm && !mm.paid && mm.status !== 'down' && (!c.edit || mm.edit)) ch = { model: mm.id, title: mm.title, size: (() => { try { return localStorage.getItem('lume.img.size') || 'quadrada'; } catch (e) { return 'quadrada'; } })(), prompt: c.prompt, byAi: true };
+                    } catch (e) { /* sem lista: cai na janela */ }
+                }
+                if (!ch) ch = await lumeImage.pick({ kind: c.edit ? 'edit' : 'ai', prompt: c.prompt });
                 if (!ch) { msg.content += '\n\n🎨 ' + tr('(pedido de imagem cancelado)'); redraw(); continue; }
                 if (c.edit) config.imageEditModel = ch.model;
-                showInfo('🎨 ' + tr('Gerando imagem…') + ' ' + ch.title, 150000);
+                const stopStatus = imgStatus(chatId, idx, ch.title);
                 try {
                     const img = c.edit ? await imgApi('/api/image_edit', { prompt: ch.prompt, image: src, model: ch.model }) : await imgApi('/api/image', { prompt: ch.prompt, size: ch.size, model: ch.model });
-                    (msg.images = msg.images || []).push(img); Object.assign(msg, { imgModel: ch.model, imgTitle: ch.title, imgSize: ch.size, imgPrompt: c.edit ? '' : ch.prompt, ...(c.edit ? { imgEdit: true } : {}) });
+                    (msg.images = msg.images || []).push(img); Object.assign(msg, { imgModel: ch.model, imgTitle: ch.title, imgSize: ch.size, imgPrompt: c.edit ? '' : ch.prompt, imgAi: !!ch.byAi, ...(c.edit ? { imgEdit: true } : {}) });
                     msg.content += '\n\n' + imgCap(c.edit, ch.title, ch.prompt); showInfo('✓ ' + tr('Imagem pronta'), 1800);
                 } catch (e) { msg.content += '\n\n⚠️ ' + tr('Não consegui gerar a imagem') + ': ' + String((e && e.message) || e); showInfo(tr('Não consegui gerar a imagem'), 4000); }
-                redraw();
+                stopStatus(); redraw();
             }
         }
         async function sendMessage() {
@@ -4689,7 +4855,15 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             if (!text && files.length) text = tr('O usuário não enviou nenhuma descrição.'); else if (!text && imgs.length) text = tr('O usuário não enviou nenhuma descrição.');
             clearPrompt(); pendingImages = []; pendingFiles = []; renderAttachments(); updateCostEst();
             const item = { id: newRid(), text, images: imgs, files, model: selectedModel, think: thinkingNow() };
-            if (gens[chatId]) { (queues[chatId] = queues[chatId] || []).push(item); renderQueued(chatId); stickBottom = true; followBottom(); return; }
+            if (gens[chatId]) {
+                (queues[chatId] = queues[chatId] || []).push(item);
+                const g = gens[chatId];
+                if (g.agent && !g.phone && g.rid && !imgs.length && !files.length) {   // o agente esta trabalhando: a mensagem entra assim que a ferramenta atual terminar (sem esperar o fim)
+                    item.injecting = true;
+                    fetch(API + '/api/inject', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rid: g.rid, id: item.id, text: text }) }).then(r => r.json()).then(d => { if (!d.ok) { item.injecting = false; renderQueued(chatId); } }).catch(() => { item.injecting = false; renderQueued(chatId); });
+                }
+                renderQueued(chatId); stickBottom = true; followBottom(); return;
+            }
             startTurn(chatId, item);
         }
         function startTurn(chatId, item) {   // coloca a mensagem do usuario no chat e comeca a resposta
@@ -4835,12 +5009,13 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             }
             if (routePlan) { const note = document.createElement('div'); note.className = 'retry-note'; note.textContent = '🧭 ' + tr('Lume Auto escolheu {m} ({c})', { m: model.label, c: routePlan.category }); aiDiv.insertBefore(note, textSpan); }
             let curThink = null, thinkLast = null, thinkN = 0;   // um bloco de pensamento por rodada: a IA pode pensar de novo depois de usar uma ferramenta ou pesquisar
-            const thinkBox = () => {
+            const thinkDone = () => { if (thinkLast && thinkLast._sm && !thinkLast._done) { thinkLast._done = true; const s = Math.max(1, Math.round((Date.now() - thinkLast._t0) / 1000)); thinkLast._sm.textContent = tr('Pensou {s} s', { s }); } };
+            const thinkBox = () => {   // cada pensamento fica numa seta recolhida logo acima do status (nao mais preso la em cima)
                 if (!curThink) {
-                    if (!thinkN) curThink = firstThink; else { curThink = document.createElement('div'); curThink.className = 'think'; thinkLast.after(curThink); }
-                    thinkN++; thinkLast = curThink; curThink.style.display = 'block';
-                    if (thinkN === 2) firstThink.dataset.label = tr('Pensamento {n}', { n: 1 });
-                    if (thinkN >= 2) curThink.dataset.label = tr('Pensamento {n}', { n: thinkN });
+                    const det = document.createElement('details'); det.className = 'think-d'; const sm = document.createElement('summary'); sm.textContent = tr('Pensando'); det.appendChild(sm);
+                    curThink = document.createElement('div'); curThink.className = 'think'; curThink.style.display = 'block'; det.appendChild(curThink);
+                    det._t0 = Date.now(); det._sm = sm; stLine.before(det); thinkN++; thinkLast = det;
+                    const tick = setInterval(() => { if (!det.isConnected || det._done) return clearInterval(tick); sm.textContent = tr('Pensando') + ' ' + Math.round((Date.now() - det._t0) / 1000) + ' s'; }, 1000);
                 }
                 return curThink;
             };
@@ -4855,19 +5030,20 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             let dirty = false, renderTimer = null, thinkEl = null;
             let renderCost = 0;   // quanto custou o ultimo desenho: texto longo demora mais, entao o intervalo cresce junto (o desenho nunca ocupa mais que ~20% do tempo)
             let finalRender = false;   // true so no ultimo desenho da resposta (widgets so aparecem ai)
-            const doRender = () => { renderTimer = null; if (thinkEl) thinkEl.scrollTop = thinkEl.scrollHeight; if (!dirty) return; dirty = false; const r0 = performance.now(); const shown = stripMem(fullResponse); textSpan.innerHTML = (finalRender ? renderRichFinal : renderRich)(shown); aiDiv._raw = shown; if (isCur()) followBottom(); renderCost = performance.now() - r0; };
+            const doRender = () => { renderTimer = null; if (thinkEl) thinkEl.scrollTop = thinkEl.scrollHeight; if (!dirty) return; dirty = false; const r0 = performance.now(); const shown = stripMem(fullResponse), abertos = [...textSpan.querySelectorAll('details.tc-group')].map(d => d.open); textSpan.innerHTML = (finalRender ? renderRichFinal : renderRich)(shown); if (abertos.some(Boolean)) textSpan.querySelectorAll('details.tc-group').forEach((d, k) => { if (abertos[k]) d.open = true; }); aiDiv._raw = shown; if (isCur()) followBottom(); renderCost = performance.now() - r0; };
             const scheduleRender = () => { if (renderTimer === null) renderTimer = setTimeout(doRender, Math.max(70, renderCost * 4)); };
             const flushRender = () => { clearTimeout(renderTimer); doRender(); };
 
             const waitTick = setInterval(() => { if (!gotText) paintWait(); }, 1000);   // enquanto nao chega texto, mostra ha quantos segundos esta esperando
             try {
                 let sys = sysPrompt(isCode);
+                sys += dataDeHoje();
                 const summaries = chat.messages.filter(m => m.role === 'summary').map(m => m.content);
                 if (summaries.length) sys += tr('\n\nRESUMO DA CONVERSA ANTERIOR (as mensagens antigas foram compactadas):\n') + summaries.join('\n') + '\n';
                 if (globalMemories.length > 0) sys += tr('\n\nFATOS QUE VOCÊ DEVE LEMBRAR:\n') + globalMemories.map(m => `- ${m}`).join('\n') + '\n';
                 if (!model.phone) sys += tr('\n\nFORMATAÇÃO: use Markdown só se quiser. Para emojis escreva o código entre dois-pontos, como :fire: ou :skull: (nunca só a palavra). Para setas e símbolos use o caractere Unicode direto (→ ≈ ✓ ≠), sem LaTeX.');
                 if (!isCode && !model.phone && widgetsOn()) sys += tr('\n\nWIDGETS: quando algo visual ou interativo explicar melhor do que texto (calculadora, gráfico, diagrama, simulação, quiz, cronômetro, conversor...), crie um widget: um bloco de código com a linguagem widget, com UM trecho de HTML que traz <style> e <script> dentro. Regras: sem bibliotecas e sem internet (nada de CDN, fetch ou imagens externas); fundo transparente; use as cores var(--fg), var(--muted), var(--accent), var(--card) e var(--border), que acompanham o tema; largura de até 600 px; pequeno e direto. Depois do bloco, explique em uma ou duas frases. Não use widget em respostas simples.');
-                if (!isCode && !model.phone && config.imageTool !== false && window.lumeImage) sys += '\n\n' + tr(IMG_SYS);
+                if (!isCode && !model.phone && config.imageTool !== false && window.lumeImage) sys += '\n\n' + tr(await imgSysText());
                 if (!isCode && !model.phone && config.memorySuggest !== false) sys += tr('\n\nMEMÓRIA: se o usuário contar algo pessoal e duradouro que valha lembrar em outras conversas (nome, profissão, preferência, projeto, jeito que quer as respostas), termine a resposta com uma última linha [[lembrar: fato curto, escrito em terceira pessoa]]. No máximo uma vez, só quando for realmente útil; nunca em pedidos comuns e nunca repita o que já está na lista de fatos.');
                 const apiMessages = buildApiMessages(chat, model, sys, job.view);
 
@@ -4879,12 +5055,18 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                     if (data.stats) { lastStats = data.stats; if (window.lumeTokens) lumeTokens.real(chatId, active, data.stats); if (isCur()) showRealPerf(data.stats); return; }
                     if (data.status) { status(data.status); return; }
                     if (data.task) { if (window.lumeExtra) { const nt = lumeExtra.criarTarefa(data.task); if (nt) showInfo(tr('Tarefa agendada criada: {n}', { n: nt.name }), 5000); } return; }
-                    if (data.step !== undefined) { curThink = null; return; }   // comecou outra rodada: o proximo pensamento vai para um bloco novo
+                    if (data.agent) { if (gens[chatId]) gens[chatId].agent = true; return; }
+                    if (data.injected) {   // a mensagem que voce mandou entrou junto com o resultado da ferramenta
+                        (data.injected || []).forEach(id => removeQueued(chatId, id)); const t = String(data.text || '').replace(/\s+/g, ' ');
+                        fullResponse += '\n\n> ↳ **' + tr('Você enviou durante a execução') + ':** ' + t + '\n\n'; dirty = true; scheduleRender(); return;
+                    }
+                    if (data.step !== undefined) { thinkDone(); curThink = null; return; }   // comecou outra rodada: o proximo pensamento vai para um bloco novo
                     if (data.sources) { data.sources.forEach(x => { if (x.url && !msgSources.some(y => y.url === x.url)) msgSources.push(x); }); if (!srcEl) { srcEl = sourcesEl([]); textSpan.after(srcEl); } if (data.query) srcEl.dataset.query = data.query; fillSources(srcEl, msgSources); return; }
                     const msg = data.message || {};
                     if (msg.thinking) { const tb = thinkBox(); thinkEl = tb; tb.textContent += msg.thinking; status('Pensando'); tokEst += tokensOf(msg.thinking); if (window.lumeTokens) lumeTokens.parcial(chatId, tokEst); if (isCur()) updateStreamingPerf(tokEst); scheduleRender(); }
                     if (msg.content) {
                         if (!gotText) { textSpan.textContent = ''; gotText = true; }
+                        thinkDone();   // texto depois do pensamento = terminou de pensar (tambem nas rodadas seguintes)
                         status('Escrevendo');
                         fullResponse += msg.content; dirty = true; scheduleRender();
                         chars += msg.content.length; tokEst += tokensOf(msg.content); if (window.lumeTokens) lumeTokens.parcial(chatId, tokEst); if (isCur()) updateStreamingPerf(tokEst);
@@ -4932,6 +5114,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                         if (!active.phone) handle(buf);
                     } catch (err) { if (!gotText && retry(wdWhy || err.message)) continue; throw err; }
                     finally { clearInterval(wd); }
+                    if (isProviderNotice(fullResponse) && retry(fullResponse)) continue;   // aviso de cota do provedor no lugar da resposta
                     if (/^\s*\[(Erro|Error):/.test(fullResponse) && fullResponse.length < 700 && retry(fullResponse.replace(/^\s*\[(Erro|Error):\s*/, '').replace(/\]\s*$/, ''))) continue;
                     break;
                 }
@@ -4945,7 +5128,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                 const usd = active.xp === 'tk' && lastStats ? (lastStats.prompt_tokens || 0) * (active.credIn || 0) + (lastStats.tokens || 0) * (active.credOut || 0) : 0;
                 if (window.lumeAutoRead) lumeAutoRead(aiDiv);
                 if (window.lumeSpend && !isGuest() && /^\s*\[(Erro|Error):/.test(fullResponse) === false) lumeSpend.add(active, pollen, credits, usd);   // caderno de gastos (so respostas pagas)
-                if (window.lumeRouter && !active.phone && gotText && !/^\s*\[(Erro|Error):/.test(fullResponse)) lumeRouter.report(active, true, { ms: Date.now() - tStart, auto: !!(routePlan || autoSw) });   // alimenta o historico de estabilidade
+                if (window.lumeRouter && !active.phone && gotText && !isProviderNotice(fullResponse) && !/^\s*\[(Erro|Error):/.test(fullResponse)) lumeRouter.report(active, true, { ms: Date.now() - tStart, auto: !!(routePlan || autoSw) });   // alimenta o historico de estabilidade
                 const tg = aiDiv.querySelector('.msg-tag'); if (tg) { setTagTps(tg, tps); setTagCost(tg, pollen, credits, usd); } if (active.xp === 'vd') refreshVdCredits(true); if (active.xp === 'tk') refreshTkUsage(true);
                 if (chats[chatId]) {   // o chat pode ter sido apagado enquanto a IA respondia
                     const facts = !isCode && config.memorySuggest !== false ? memFacts(fullResponse) : [];
@@ -4968,7 +5151,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                 textSpan.textContent = em;
                 if (isCur()) setOverlayStatus('Erro'); else showInfo(em);
             } finally { if (window.lumeTokens) lumeTokens.fim(chatId);
-                clearInterval(waitTick); clearTimeout(renderTimer); stLine.remove(); delete gens[chatId]; if (active.cf) refreshCfUsage(true); if (active.pol) refreshPolUsage(true);
+                thinkDone(); clearInterval(waitTick); clearTimeout(renderTimer); stLine.remove(); delete gens[chatId]; if (active.cf) refreshCfUsage(true); if (active.pol) refreshPolUsage(true);
                 if (isCur()) { syncBusy(); updateCtxBar(); promptInput.focus(); if (fork && !failed) loadChat(chatId); else if (!failed) maybeAutoCompact(); }   // recarrega para mostrar o seletor de versoes
                 else if (chats[chatId] && !failed) { unread.add(chatId); showInfo(tr('"{t}" terminou de responder.', { t: dispTitle(chat.title) })); }
                 if (!Object.keys(gens).length) hidePerfStreaming();
@@ -5194,8 +5377,9 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
                     if (rev === null) { rev = d.rev; return; }
                     if (d.rev !== rev) {
                         const typing = $('prompt') && $('prompt').value.trim() && document.activeElement === $('prompt');
-                        if (!busy && !d.busy && !typing && !compacting) {
+                        if (!busy && !d.busy && !typing && !compacting && !(historyBusy && Date.now() - historyBusy < 15000)) {
                             if (!(await uiInteira())) return;   // arquivo pela metade ou com erro: espera a proxima conferida em vez de travar no "Carregando"
+                            { const digitando = $('prompt') && $('prompt').value.trim() && document.activeElement === $('prompt'); if (busy || compacting || digitando || Object.keys(gens).length || (historyBusy && Date.now() - historyBusy < 15000)) return; }   // reconfere: se voce mandou uma mensagem enquanto a interface era conferida, nao recarrega (a resposta se perderia); tenta de novo no proximo segundo
                             location.reload(); return;
                         }
                         if (!told) { told = true; showInfo(tr('Nova versão da interface pronta: recarrego quando você terminar de escrever ou a IA terminar.'), 6000); }
@@ -6746,6 +6930,9 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
     <script src="libs/lume-news.js"></script>
     <script src="libs/lume-vm.js"></script>
     <script src="libs/lume-sandbox.js"></script>
+    <script src="libs/lume-voltar.js"></script>
+    <script src="libs/lume-arrastar.js"></script>
+    <script src="libs/lume-memoria.js"></script>
     <script>   // clicar fora fecha o que estiver aberto (listas, seletor de modelo, menu de comandos e janelas)
         document.addEventListener('pointerdown', e => {
             const t = e.target; if (!t || !t.closest || t.closest('.toast')) return;

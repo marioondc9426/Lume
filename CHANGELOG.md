@@ -6,6 +6,32 @@ Como numerar:
 - O número fica em `VERSION` no topo do `app.py` e aparece em Configurações > Atualizações.
 - Cada versão ganha uma tag no Git (`v1.0`, `v1.1.01`...).
 
+## v5.0.01 (em desenvolvimento)
+
+- Ferramentas já executadas ficam agrupadas numa seta ("Executou N comandos ›") que abre e fecha, e o pensamento aparece embaixo, junto do status ("Pensando 52 s ›"), em vez de preso no topo da resposta.
+- Chamada de ferramenta nativa (Pollinations): o resultado volta numa mensagem `tool` ligada ao id da chamada, como nas APIs de verdade, em vez de um texto "Resultado da ferramenta". Se o provedor recusar, volta sozinho ao formato de texto.
+- Ferramentas redesenhadas: um cartao por chamada (chamada + resultado juntos) com estado (executando, ok, erro, bloqueada), alvo, previa da saida e, ao abrir, Entrada e Saida com botao Copiar; varias chamadas viram um trilho vertical.
+- Modo so-Pollinations para desenvolvimento (dev-flags.js, fora dos builds): so aparecem modelos do Pollinations.
+- Mensagens enviadas enquanto o agente trabalha entram assim que a ferramenta atual terminar (junto com o resultado dela), sem esperar a resposta acabar; várias mensagens seguidas entram juntas.
+- Cartões de ferramenta: quando a ferramenta usa outros nomes de argumento (mcp__*, launch_app...), o cartão mostra o que foi chamado em vez de ficar vazio, e o passar do mouse mostra os argumentos completos.
+- Feedback: se o servidor (por exemplo o do Dell) estiver fora do ar, o relatório fica numa fila no disco e é reenviado sozinho, na ordem, quando ele voltar.
+- Memória: editar e apagar cada uma, procurar, apagar tudo e desfazer.
+- Memória: importar do Claude (.zip, .md, .json ou texto colado) e exportar.
+- Memória: pedir mudanças para a IA, com prévia antes de aplicar.
+- Memória: importar uma pasta inteira.
+- Corrigido o texto "undefined contexto" no seletor de modelos.
+- Com o Lume Auto escolhido, dá para escolher a marca no próprio seletor.
+- Aviso de cota de provedor ("recarregue sua conta") agora conta como erro e o Lume tenta o próximo.
+- Modo com planos: os planos e a janela de pagamento mostram preços por mês (pagamento simulado, nada é cobrado).
+- Quando a interface recarrega sozinha (arquivo mudou ou o Lume reiniciou), ele volta para a mesma conversa, seção das Configurações, Memória e rascunho que estavam abertos.
+- Nova opção (desligada por padrão): maximizar cobrindo a tela inteira, inclusive a dock/barra de tarefas (Configurações > Tela cheia cobre a dock).
+- Janelas do Lume (Configurações, Memória, painéis) arrastam pela faixa de cima; clique duas vezes para centralizar.
+- Sandbox: cada cartão mostra especificações, preço por hora, até quando fica ligado e o comando de SSH; botão de mais 30 minutos; a lista se atualiza sozinha.
+- Sandbox: ao criar, aparece um cartão com barra e os segundos passando (e o erro, se der).
+- Sandbox: "Entrar" abre o terminal padrão do Windows (o Windows Terminal, se existir) já conectado ao sandbox por SSH; a seção mostra o saldo de pollen. Quem não tem o `polli` vê o que rodar uma vez.
+- Ollama (nuvem) não aparece mais como grátis.
+- Pollinations: GLM 5.3, Llama 3.3 70B e Nemotron 3.5 Lightning.
+
 ## v5.0
 
 - Interface: um visual novo só, mais plano; os temas mudam as cores (novos: Padrão e Claro). A interface clássica foi removida.

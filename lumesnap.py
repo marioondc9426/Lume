@@ -4,10 +4,11 @@ e o arrasto da barra de cima passa a ser o do proprio Windows."""
 import ctypes
 import sys
 
+cobrir = [False]   # True: maximizada cobre a tela inteira (inclusive a dock/barra); False (padrao): so a area livre do Windows, a dock continua aparecendo
 _procs = {}   # hwnd -> (nossa funcao, a antiga): precisam continuar vivas enquanto a janela existir
 GWL_STYLE, GWLP_WNDPROC = -16, -4
 WS_THICKFRAME, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = 0x00040000, 0x00020000, 0x00010000
-WM_NCCALCSIZE, WM_NCDESTROY, WM_NCLBUTTONDOWN, HTCAPTION = 0x0083, 0x0082, 0x00A1, 2
+WM_NCCALCSIZE, WM_NCDESTROY, WM_NCLBUTTONDOWN, HTCAPTION, WM_GETMINMAXINFO = 0x0083, 0x0082, 0x00A1, 2, 0x0024
 
 
 def _user32():
@@ -42,12 +43,21 @@ def enable(hwnd):
 
     def proc(h, msg, wp, lp):
         try:
+            if msg == WM_GETMINMAXINFO and lp:   # janela sem moldura maximiza sobre a TELA TODA: a dock/barra se esconde achando que e um jogo em tela cheia. Aqui o tamanho maximo vira a area livre (ou a tela menos 2 px)
+                mi = MI(); mi.cbSize = ctypes.sizeof(mi)
+                if u.GetMonitorInfoW(u.MonitorFromWindow(h, 2), ctypes.byref(mi)):
+                    a = mi.rcMonitor if cobrir[0] else mi.rcWork
+                    v = (ctypes.c_long * 10).from_address(lp)   # ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize
+                    v[2], v[3] = a.right - a.left, a.bottom - a.top - (2 if cobrir[0] else 0)
+                    v[4], v[5] = a.left - mi.rcMonitor.left, a.top - mi.rcMonitor.top
+                    return 0
             if msg == WM_NCCALCSIZE and wp:   # a janela inteira e area do app (sem moldura)
-                if u.IsZoomed(h):   # maximizada: o Windows passaria da tela; usa a area de trabalho (sem cobrir a barra de tarefas)
+                if u.IsZoomed(h):   # maximizada: o Windows passaria da tela; usa a tela toda ou a area de trabalho, como escolhido
                     mi = MI(); mi.cbSize = ctypes.sizeof(mi)
                     if u.GetMonitorInfoW(u.MonitorFromWindow(h, 2), ctypes.byref(mi)):
                         rect = wintypes.RECT.from_address(lp)
-                        rect.left, rect.top, rect.right, rect.bottom = mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom
+                        a = mi.rcMonitor if cobrir[0] else mi.rcWork
+                        rect.left, rect.top, rect.right, rect.bottom = a.left, a.top, a.right, a.bottom - (2 if cobrir[0] else 0)   # 2 px livres embaixo: e por onde a dock/barra com auto-ocultar aparece
                 return 0
             if msg == WM_NCDESTROY:
                 u.SetWindowLongPtrW(h, GWLP_WNDPROC, old); _procs.pop(h, None)

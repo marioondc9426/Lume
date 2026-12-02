@@ -84,9 +84,11 @@
         const st = stats(), need = cl.len / 3, keep = [];
         avail.forEach(m => {
             if (o.exclude && o.exclude.has(m.id)) return drop(m, 'já tentado neste pedido');
+            if (!m.pol) return drop(m, 'fora do Pollinations');
+            if (String(m.id).startsWith('pol:community/') && !(m.success >= 70)) return drop(m, 'da comunidade com menos de 70% de acerto (ou sem dado)');
             if (window.lumePago && !lumePago.modeloLivre(m)) return drop(m, 'trancado no seu plano');
             if (o.brand) { const nivel = x => ['gratis', 'pollen', 'pago'].indexOf(priceKind(x)); if (nivel(m) > nivel(o.limite)) return drop(m, 'mais caro que a versão escolhida'); }
-            else if (!cfg.paid && window.lumeScores && lumeScores.paid(m)) return drop(m, 'pago');
+            else if (!cfg.paid && (isOllamaCloud(m) || (window.lumeScores && lumeScores.paid(m)))) return drop(m, 'pago');
             if (!cfg.local && isLocal(m)) return drop(m, 'local (desligado nas configurações)');
             if (isLocal(m) && m.heavy) return drop(m, 'local pesado');
             if (!cfg.registra && /registra|grava as conversas|logs? (?:the )?(?:conversations|prompts)/i.test(m.warn || '')) return drop(m, 'registra as conversas (privacidade)');
@@ -130,7 +132,7 @@
         if (document.getElementById('lr-set')) return; const U = window.LumeUI, w = U.modal({ title: 'Troca automática de modelo', id: 'lr-set', width: 560 });
         w.body.appendChild(U.el('div', 'lu-hint', T('Quando o modelo escolhido falha, o Lume pode passar sozinho para outro parecido, o mais estável e rápido. Ligue em "Trocar sozinho quando falhar". Tudo fica no log.')));
         let s = U.section(w.body, 'Quem pode ser escolhido', { open: true });
-        U.toggle(s, 'Modelos pagos (gastam saldo)', cfg.paid, v => { cfg.paid = v; save(); }); U.toggle(s, 'Modelos locais (Ollama)', cfg.local, v => { cfg.local = v; save(); });
+        U.toggle(s, 'Modelos pagos (gastam saldo)', cfg.paid, v => { cfg.paid = v; save(); }); s.appendChild(U.el('div', 'lu-hint', T('Só entram os oficiais do Pollinations e os da comunidade com 70% de acerto ou mais.')));
         U.toggle(s, 'Modelos que registram as conversas (privacidade)', cfg.registra, v => { cfg.registra = v; save(); });
         s = U.section(w.body, 'Como escolhe', { open: true });
         U.row(s, 'Prioridade: velocidade ← → qualidade', U.range(0, 100, cfg.balance, v => { cfg.balance = v; save(); }), 'Para pedidos de código e raciocínio ele já puxa para a qualidade; para conversa curta, para a velocidade. Isto move os dois.');

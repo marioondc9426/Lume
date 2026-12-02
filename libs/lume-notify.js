@@ -24,7 +24,7 @@
             if (ult && ult.role !== 'user') avisar(T('Resposta pronta: {t}', { t: dispTitle(chat.title) }), ult.content);
         });
         antes = agora;
-        const toast = document.querySelector('#toast-container .toast-body');
+        const toast = document.querySelector('#toast-container .toast.perm .toast-body');   // so o cartao de permissao (tem botoes Permitir/Negar), nunca os avisos simples
         if (toast && !pedindo) avisar(T('A IA pede permissão'), toast.textContent);
         pedindo = !!toast;
     }, 1000);

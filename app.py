@@ -1,3 +1,4 @@
+# (linha de teste do reinicio automatico)
 import http.server
 import socketserver
 import math
@@ -1262,12 +1263,14 @@ def claude_tool(what, arquivo=None, url=None):
     except (OSError, subprocess.SubprocessError) as e: return {"error": str(e)[:200]}, 500
 
 _TOAST_PS = r"""
+$id = 'Lume.App'
+try { $k = "HKCU:\Software\Classes\AppUserModelId\$id"; if (-not (Test-Path $k)) { New-Item -Path $k -Force > $null }; if ((Get-ItemProperty -Path $k -Name DisplayName -ErrorAction SilentlyContinue).DisplayName -ne 'Lume') { Set-ItemProperty -Path $k -Name DisplayName -Value 'Lume'; if ($env:LUME_ICONE -and (Test-Path $env:LUME_ICONE)) { Set-ItemProperty -Path $k -Name IconUri -Value $env:LUME_ICONE } } } catch { $id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe' }
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
 $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
 $t = $x.GetElementsByTagName('text')
 $t.Item(0).AppendChild($x.CreateTextNode($env:LUME_TITULO)) > $null
 $t.Item(1).AppendChild($x.CreateTextNode($env:LUME_TEXTO)) > $null
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))
 """
 
 def system_notify(titulo, texto):
@@ -1275,7 +1278,7 @@ def system_notify(titulo, texto):
     titulo = str(titulo or "Lume")[:80].replace("\x00", ""); texto = str(texto or "")[:200].replace("\x00", "")
     try:
         if sys.platform == "win32":   # o Windows PowerShell (5.1) e o que enxerga as notificacoes do sistema
-            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _TOAST_PS], env=dict(os.environ, LUME_TITULO=titulo, LUME_TEXTO=texto), capture_output=True, text=True, errors="replace", timeout=20, creationflags=0x08000000)
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _TOAST_PS], env=dict(os.environ, LUME_TITULO=titulo, LUME_TEXTO=texto, LUME_ICONE=next((p for p in (os.path.join(RES_DIR, "icons", "lume-mark.png"),) if os.path.isfile(p)), "")), capture_output=True, text=True, errors="replace", timeout=20, creationflags=0x08000000)
         elif sys.platform.startswith("linux") and shutil.which("notify-send"):
             r = subprocess.run(["notify-send", "--app-name=Lume", "--", titulo, texto], capture_output=True, text=True, timeout=10)
         else: return {"error": "Sem notificacoes neste sistema."}, 501
@@ -1456,6 +1459,24 @@ def format_search(results, source):
                 "The main search is unavailable; these results may NOT answer the question. If they do not, say you could not find it.\n")
     for i, (title, snippet, link) in enumerate(results, 1): out += f"[{i}] {title}\n{snippet}\nLink: {link}\n\n"
     return out
+
+_INBOX = {}; _INBOX_LOCK = threading.Lock()   # mensagens que o usuario mandou enquanto o agente trabalha: rid -> [{id, text, t}]
+
+
+def inbox_put(rid, iid, text):
+    text = str(text or "").strip()[:8000]
+    if not rid or not text: return False
+    now = time.time()
+    with _INBOX_LOCK:
+        for k in [k for k, v in _INBOX.items() if v and now - v[0]["t"] > 3600]: _INBOX.pop(k, None)   # sobras de pedidos que ja acabaram
+        q = _INBOX.setdefault(rid, [])
+        if len(q) >= 20: return False
+        q.append({"id": str(iid or ""), "text": text, "t": now}); return True
+
+
+def inbox_take(rid):
+    with _INBOX_LOCK: return _INBOX.pop(rid, [])
+
 
 SEARCH_UNAVAILABLE = ("Pesquisa na web indisponivel agora / Web search unavailable right now. "
                       "NAO invente a resposta: diga ao usuario que nao foi possivel pesquisar. / Do NOT make up an answer: tell the user the search was not possible.")
@@ -2777,7 +2798,7 @@ def _cache_usage(usage):
     return {"cached": num(det.get("cached_tokens"), usage.get("cache_read_input_tokens"), usage.get("prompt_cache_hit_tokens")),
             "cache_write": num(det.get("cache_write_tokens"), det.get("cache_creation_tokens"), usage.get("cache_creation_input_tokens"))}
 
-def _sse_chat(response, t0, err_map, first_timeout=None, idle_timeout=None):
+def _sse_chat(response, t0, err_map, first_timeout=None, idle_timeout=None, structured=False):
     """Le a resposta em stream (SSE) de uma API compativel com OpenAI e gera ('content'|'thinking'|'stats', valor).
     Se nao chegar nenhum dado dentro do tempo (first_timeout no comeco, idle_timeout depois), a conexao e cortada e vira um erro."""
     first = None; usage = None; cut = False; tcalls = {}; _tc_status = 0.0; limits = parse_ratelimit(getattr(response, "headers", None)); extra = []   # extra: linhas que nao sao SSE (alguns provedores respondem 200 com um JSON de erro ou a resposta inteira)
@@ -2811,6 +2832,7 @@ def _sse_chat(response, t0, err_map, first_timeout=None, idle_timeout=None):
                 if ct not in (None, ""): first = first or time.time(); yield "content", str(ct)
                 for tc in delta.get("tool_calls") or []:   # chamada de ferramenta nativa: o nome e os argumentos chegam em pedacos
                     first = first or time.time(); fn = tc.get("function") or {}; c = tcalls.setdefault(tc.get("index", 0), {"name": "", "args": ""})
+                    if tc.get("id"): c["id"] = str(tc["id"])
                     c["name"] += str(fn.get("name") or ""); c["args"] += str(fn.get("arguments") or "")
                     if time.time() - _tc_status > 0.7 and c["name"]:   # a chamada chega em pedacos e nada aparece no chat ate o fim: mostra o andamento
                         _tc_status = time.time(); yield "status", f"Escrevendo a chamada de {c['name']} ({len(c['args'])} caracteres)"
@@ -2835,6 +2857,8 @@ def _sse_chat(response, t0, err_map, first_timeout=None, idle_timeout=None):
     if cut: yield "content", "\n\n[Cortado: o modelo atingiu o limite de tokens da resposta]"
     calls_txt = ["$$[TOOL: %s] %s$$" % (lumemcp.resolve(c["name"]) if (lumemcp and c["name"] not in TOOL_NAMES) else c["name"], c["args"] or "{}") for _, c in sorted(tcalls.items())[:5] if c["name"]]   # nome desconhecido tambem passa: o laco responde "essa ferramenta nao existe" em vez de engolir a chamada
     if calls_txt: yield "content", chr(10).join(calls_txt)   # tudo num pedaco so: o laco do agente le a primeira e depois as outras
+    if structured and calls_txt:   # as mesmas chamadas, estruturadas (com o id do provedor): o agente devolve cada resultado numa mensagem "tool" ligada a esse id
+        yield "toolcalls", [{"id": c.get("id") or f"call_{i}", "name": c["name"], "args": c["args"] or "{}"} for i, (_, c) in enumerate(sorted(tcalls.items())[:5]) if c["name"]]
     if usage and usage.get("completion_tokens"):
         now = time.time(); win = max(0.001, now - (first or t0)); total = max(0.001, now - t0)
         # alguns provedores (Pollinations) seguram a resposta e soltam tudo de uma vez no fim: o tempo entre o 1o e o ultimo pedaco nao e o de geracao (dava 7.000 t/s).
@@ -2986,7 +3010,7 @@ POL_API = "https://gen.pollinations.ai"
 POL_MODELS = [
     ("openai/gpt-5.4-nano", {}), ("openai/gpt-5.6-luna", {}), ("openai/gpt-5-nano", {}), ("openai/gpt-6-luna", {}),
     ("openai/gpt-5.4", {}), ("openai/gpt-5.4-mini", {}), ("openai/gpt-5.5", {}), ("openai/gpt-5.6-sol", {"keep": True}), ("openai/gpt-5.6-terra", {}),
-    ("openai/gpt-6-sol", {}), ("openai/gpt-6.1-sol", {"keep": True}), ("openai/gpt-6.1-terra", {}), ("openai/gpt-6-astra", {}), ("openai/gpt-oss-20b", {}),
+    ("openai/gpt-6-sol", {}), ("openai/gpt-6.1-sol", {"keep": True}), ("openai/gpt-6.1-terra", {}), ("openai/gpt-6-astra", {}), ("openai/gpt-oss-20b", {}), ("community/Catniti/nemotron-3.5-lightning", {}), ("z-ai/glm-5.3", {"keep": True}), ("meta/llama-3.3-70b-instruct", {"keep": True}), ("nvidia/nemotron-3.5-lightning", {"keep": True}),
     ("community/gggff123/gpt-5-nano", {}), ("community/chirag-gamer/gpt-oss-120b", {}),
     ("community/YoannDev90/qwen3.7-flash", {}), ("community/YoannDev90/nvidia-mistral-large-4-1t-a52b:free", {}), ("community/YoannDev90/vercel-nemotron-3.5-lightning:free", {}), ("community/MarcosFRG/gemini-3.1-flash-lite", {"pin": 0.5, "pout": 1.5, "guess": True}),
     ("deepseek/deepseek-v4.1-flash", {}), ("community/MarcosFRG/deepseek-v4.1-flash", {}), ("community/scriptsnsenses-sys/deepseek-v4.1-flash", {}), ("community/vendouple/deepseek-v4.1-flash", {"pin": 0.06, "pout": 0.5}), ("community/vendouple/deepseek-v4.1-flash-1017", {}),
@@ -3096,7 +3120,7 @@ def _near_effort(want, allowed):
     return min(allowed, key=lambda a: (abs(EFFORT_ORDER.index(a) - wi), EFFORT_ORDER.index(a)))
 
 class _PolHTTP(Exception):
-    def __init__(self, code, body): super().__init__(body[:200]); self.code = code; self.body = body
+    def __init__(self, code, body, kind=""): super().__init__(body[:200]); self.code = code; self.body = body; self.kind = kind   # kind: "maint" (manutencao) ou "dead" (modelo desativado)
 
 def _pol_price(m):
     p = (m or {}).get("pricing") or {}
@@ -3172,12 +3196,34 @@ def _pol_cache_hints(payload, slug):
     if not re.match(r"(anthropic/claude|amazon/nova)", slug) or sum(len(str(m.get("content"))) for m in msgs) < 4000: return
     for i in {0, len(msgs) - 1}:
         c = msgs[i].get("content")
-        if not c: continue
+        if not c or msgs[i].get("role") == "tool" or msgs[i].get("tool_calls"): continue
         blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [dict(b) for b in c]
         blocks[-1]["cache_control"] = {"type": "ephemeral"}
         msgs[i] = dict(msgs[i], content=blocks)
 
+_pol_native_bad = {}   # modelo -> ate quando (time.time()) nao mandar mensagens de ferramenta nativas (o provedor recusou)
+
+
+def _pol_flatten(msgs):
+    """Chamadas e resultados de ferramenta viram texto de novo ($$[TOOL: ...]$$ e "Resultado da ferramenta"): o formato que qualquer modelo entende."""
+    out = []
+    for m in msgs:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            calls = "\n".join("$$[TOOL: %s] %s$$" % ((c.get("function") or {}).get("name", ""), (c.get("function") or {}).get("arguments") or "{}") for c in m["tool_calls"])
+            out.append({"role": "assistant", "content": ((m.get("content") or "") + "\n" + calls).strip()})
+        elif m.get("role") == "tool": out.append({"role": "user", "content": "Resultado da ferramenta:\n" + str(m.get("content") or "")})
+        else: out.append(m)
+    return out
+
+
 POL_RETRY_CODES = (500, 502, 503, 504, 520, 521, 522, 523, 524, 530)
+# O provedor avisa que esta em manutencao ("WEBSITE UPDATING, WE'LL BE RIGHT BACK"): tentar de novo 3 vezes so atrasa. Pula na hora e nao volta nele por alguns minutos.
+POL_MAINT_RE = re.compile(r"updat|maintenance|manuten|be right back|back soon|temporarily|under construction|try again later|come back later|scheduled", re.I)
+POL_COOLDOWN_S = 300
+# Modelo desativado/proibido no provedor ("403 Forbidden: This model is disabled", mesmo vindo embrulhado num 502): repetir nao muda nada. Fica de fora por mais tempo.
+POL_DEAD_RE = re.compile(r"model is disabled|is disabled|has been disabled|not enabled|no longer available|deprecated|has been removed|model .{0,30}not found|access denied|suspended|403 forbidden", re.I)
+POL_DEAD_COOLDOWN_S = 1800
+_pol_cooldown = {}   # candidato -> ate quando (time.time()) nao tentar de novo
 
 POL_LOW_BALANCE = "This model needs a paid balance"
 
@@ -3205,9 +3251,12 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
     for m in messages:
         imgs = m.get("images") or []
         if imgs and m["role"] == "user": msgs.append({"role": "user", "content": [{"type": "text", "text": m["content"]}] + [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in imgs]})
+        elif m["role"] == "tool": msgs.append({"role": "tool", "tool_call_id": str(m.get("tool_call_id") or ""), "content": str(m["content"])})   # resultado de uma chamada de ferramenta nativa
+        elif m["role"] == "assistant" and m.get("tool_calls"): msgs.append({"role": "assistant", "content": m["content"] or "", "tool_calls": m["tool_calls"]})
         else: msgs.append({"role": m["role"], "content": m["content"]})
     chain = pol_chain(slug, cfg); last = None
     for n, cand in enumerate(chain):
+        if _pol_cooldown.get(cand, 0) > time.time() and n < len(chain) - 1: continue   # em manutencao ha pouco: passa para o proximo (o ultimo sempre tenta)
         payload = {"model": cand, "messages": msgs, "stream": True, "stream_options": {"include_usage": True}}
         if max_tokens: payload["max_tokens"] = int(max_tokens)
         caps = pol_caps(cand, key)   # None: o catalogo nao lista este modelo
@@ -3234,8 +3283,17 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
                         try: wait = min(15.0, float(e0.headers.get("Retry-After") or 3))
                         except ValueError: wait = 3.0
                         yield "status", f"Limite de pedidos do provedor; esperando {wait:.0f} s"; time.sleep(wait); continue
+                    if e0.code in POL_RETRY_CODES + (403, 404) and POL_DEAD_RE.search(body0[:600]):   # modelo desativado: nao adianta tentar de novo
+                        _pol_cooldown[cand] = time.time() + POL_DEAD_COOLDOWN_S; log("POLLINATIONS", f"{cand} desativado no provedor ({e0.code}): pulei, sem tentar de novo por {POL_DEAD_COOLDOWN_S // 60} min.", COLOR_YELLOW)
+                        raise _PolHTTP(e0.code, body0, "dead")
+                    if e0.code in POL_RETRY_CODES and POL_MAINT_RE.search(body0[:600]):   # manutencao: nao adianta tentar de novo
+                        _pol_cooldown[cand] = time.time() + POL_COOLDOWN_S; log("POLLINATIONS", f"{cand} em manutencao ({e0.code}): pulei, sem tentar de novo por {POL_COOLDOWN_S // 60} min.", COLOR_YELLOW)
+                        raise _PolHTTP(e0.code, body0, "maint")
                     if (e0.code in POL_RETRY_CODES or "DEPLOYMENT_NOT_FOUND" in body0) and attempt < 3:   # queda do provedor antes de responder (502 etc.): tenta de novo sozinho
                         yield "status", f"O provedor falhou ({e0.code}); tentando de novo ({attempt + 1}/3)"; time.sleep(2 ** attempt); continue
+                    if e0.code == 400 and any(m.get("role") == "tool" or m.get("tool_calls") for m in payload["messages"]) and attempt < 3:   # nao aceitou mensagens de ferramenta nativas: volta ao texto e nao tenta de novo neste modelo por 1 h
+                        _pol_native_bad[slug] = time.time() + 3600; log("AGENTE", f"{slug} recusou mensagens de ferramenta nativas (400); voltando ao formato de texto.", COLOR_YELLOW)
+                        payload["messages"] = _pol_flatten(payload["messages"]); plain = _pol_flatten(plain) if plain else plain; continue
                     if e0.code == 400 and "reasoning_effort" in payload and attempt < 2:   # o erro diz quais niveis o modelo aceita: usa o mais proximo e lembra
                         mm = re.search(r"upported values are:?([^.\"]*)", body0); ok = [x for x in re.findall(r"'(\w+)'", mm.group(1)) if x in EFFORT_ORDER] if mm else []
                         if ok: _pol_effort_ok[cand] = ok; _remember_efforts(cand, ok); payload["reasoning_effort"] = _near_effort(payload["reasoning_effort"], ok)
@@ -3249,8 +3307,8 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
             msg = e.body[:200]
             try: j = json.loads(e.body); msg = str((j.get("error") or {}).get("message") or msg)[:200]
             except (ValueError, AttributeError): pass
-            last = Exception(POL_HTTP_ERRORS.get(e.code) or f"Pollinations respondeu {e.code}: {msg}")
-            if e.code in (401, 403, 402): raise last   # chave ruim ou sem saldo: trocar de provedor nao adianta
+            last = Exception("O provedor esta em manutencao agora (" + str(e.code) + "); pulei para o proximo." if e.kind == "maint" else "O provedor desativou este modelo (" + msg[:80] + "); pulei para o proximo." if e.kind == "dead" else POL_HTTP_ERRORS.get(e.code) or f"Pollinations respondeu {e.code}: {msg}")
+            if e.code in (401, 403, 402) and not e.kind: raise last   # chave ruim ou sem saldo: trocar de provedor nao adianta (modelo desativado/manutencao e outra coisa: tenta o proximo)
             if n + 1 < len(chain): yield "status", f"Provedor {cand.split('/')[1] if '/' in cand else cand} fora do ar; tentando o proximo"
             continue
         except Exception as e:
@@ -3259,7 +3317,7 @@ def stream_pollinations(model, messages, think, cfg, max_tokens=None, agent=Fals
             continue
         got = False
         try:
-            for item in _pol_check_balance(_sse_chat(response, t0, {})):
+            for item in _pol_check_balance(_sse_chat(response, t0, {}, structured=bool(agent))):
                 got = got or item[0] != "stats"; yield item
             return
         except Exception as e:
@@ -3345,13 +3403,24 @@ def pol_image(prompt, opts, cfg):
     """Texto -> imagem. opts: model (IMG_MODELS), size (IMG_SIZES). Devolve a imagem como data URL."""
     prompt = re.sub(r"\s+", " ", str(prompt or "")).strip()[:1500]
     if not prompt: raise Exception("Descreva a imagem. Ex.: /imagem um gato astronauta")
-    model = _img_pick_model(opts.get("model"))
+    first = _img_pick_model(opts.get("model"))
+    order = [first] + [m for m in IMG_MODELS if m != first]
     w, h = IMG_SIZES.get(opts.get("size"), IMG_SIZES["quadrada"])
-    q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "nologo": "true", "seed": secrets.randbelow(2**31 - 1) + 1})
-    data, mime = pol_audio_post("/image/" + urllib.parse.quote(prompt, safe="") + "?" + q, None, "", cfg, timeout=150, method="GET")
-    mime = (mime or "").split(";")[0].strip().lower()
-    if not mime.startswith("image/"): raise Exception("O Pollinations nao devolveu uma imagem.")
-    return "data:" + mime + ";base64," + base64.b64encode(data).decode("ascii")
+    last = None
+    for n, model in enumerate(order[:3]):   # o modelo escolhido esta desativado/em manutencao: tenta o proximo em vez de desistir
+        if _pol_cooldown.get("img:" + model, 0) > time.time() and n < len(order[:3]) - 1: continue
+        q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "nologo": "true", "seed": secrets.randbelow(2**31 - 1) + 1})
+        try: data, mime = pol_audio_post("/image/" + urllib.parse.quote(prompt, safe="") + "?" + q, None, "", cfg, timeout=150, method="GET")
+        except Exception as e:
+            last = e; text = str(e)
+            if POL_DEAD_RE.search(text) or POL_MAINT_RE.search(text) or re.search(r"(?:403|404|502|503|504)", text):
+                _pol_cooldown["img:" + model] = time.time() + (POL_DEAD_COOLDOWN_S if POL_DEAD_RE.search(text) else POL_COOLDOWN_S)
+                log("IMAGEM", f"{model} falhou ({text[:80]}); tentando outro modelo de imagem.", COLOR_YELLOW); continue
+            raise
+        mime = (mime or "").split(";")[0].strip().lower()
+        if not mime.startswith("image/"): last = Exception("O Pollinations nao devolveu uma imagem."); continue
+        return "data:" + mime + ";base64," + base64.b64encode(data).decode("ascii")
+    raise last or Exception("Nao consegui gerar a imagem agora.")
 
 IMG_EDIT_MODELS = ("black-forest-labs/flux.1-kontext-pro", "microsoft/mai-image-2.6-flash", "black-forest-labs/flux.2-klein-4b")
 
@@ -3486,11 +3555,34 @@ def ensure_feedback_server(url):
         if up(): return True
     return False
 
-def send_feedback(cfg, d):
-    """Repassa o feedback ao servidor configurado em feedback_url. Nunca manda config.json, chaves nem conversas: so o que o usuario escreveu, a imagem que ele anexou e (se marcou) versao/sistema."""
+FB_OUTBOX = os.path.join(BASE_DIR, "feedback_outbox.json")   # relatorios que ainda nao chegaram ao servidor (ele estava fora do ar)
+FB_MAX_QUEUE = 40
+_fb_lock = threading.Lock()
+
+
+class FeedbackUnreachable(Exception):
+    """O servidor de feedback nao respondeu (fora do ar, sem rede): vale guardar e tentar depois. Erro do proprio servidor (chave errada, limite) NAO entra aqui."""
+
+
+def _fb_read():
+    try:
+        with open(FB_OUTBOX, encoding="utf-8") as f: v = json.load(f)
+        return v if isinstance(v, list) else []
+    except (OSError, ValueError): return []
+
+
+def _fb_write(items):
+    tmp = FB_OUTBOX + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(items[-FB_MAX_QUEUE:], f)
+    os.replace(tmp, FB_OUTBOX)
+
+
+def feedback_pending(): return len(_fb_read())
+
+
+def _fb_post(cfg, body):
     url = str(cfg.get("feedback_url") or "").strip().rstrip("/")
     if not re.match(r"^https?://", url): raise Exception("Configure o endereco do servidor de feedback primeiro.")
-    body = {k: d.get(k) for k in ("category", "message", "contact", "version", "os", "log", "screenshot_b64")}; body["app"] = "Lume"
     headers = {"Content-Type": "application/json", "User-Agent": "lume-app"}
     if cfg.get("feedback_key"): headers["X-Feedback-Key"] = str(cfg["feedback_key"])
     ensure_feedback_server(url)   # endereco deste PC e desligado: liga o servidor sozinho
@@ -3500,7 +3592,43 @@ def send_feedback(cfg, d):
         try: msg = json.load(e).get("error")
         except Exception: msg = ""
         raise Exception(msg or f"o servidor de feedback respondeu {e.code}")
-    except Exception as e: raise Exception("Nao consegui falar com o servidor de feedback (" + str(getattr(e, "reason", e))[:80] + ").")
+    except Exception as e: raise FeedbackUnreachable("Nao consegui falar com o servidor de feedback (" + str(getattr(e, "reason", e))[:80] + ").")
+
+
+def send_feedback(cfg, d):
+    """Repassa o feedback ao servidor configurado em feedback_url. Nunca manda config.json, chaves nem conversas: so o que o usuario escreveu, a imagem que ele anexou e (se marcou) versao/sistema.
+    Se o servidor estiver fora do ar, o relatorio fica numa fila no disco e e reenviado sozinho quando ele voltar (na ordem)."""
+    body = {k: d.get(k) for k in ("category", "message", "contact", "version", "os", "log", "screenshot_b64")}; body["app"] = "Lume"
+    with _fb_lock:
+        try:
+            if _fb_read(): _fb_flush_locked(cfg)   # tem relatorios mais antigos esperando: eles vao primeiro
+            return _fb_post(cfg, body)
+        except FeedbackUnreachable:
+            q = _fb_read(); q.append({"t": time.time(), "body": body}); _fb_write(q)
+            log("FEEDBACK", f"Servidor fora do ar: guardei o relatorio ({len(q)} na fila).", COLOR_YELLOW)
+            return {"ok": True, "queued": True, "pending": len(q)}
+
+
+def _fb_flush_locked(cfg):
+    """Manda a fila na ordem; para no primeiro que nao conseguir. Devolve quantos foram."""
+    sent = 0
+    while True:
+        q = _fb_read()
+        if not q: return sent
+        _fb_post(cfg, q[0]["body"])   # FeedbackUnreachable sobe para quem chamou
+        _fb_write(q[1:]); sent += 1
+
+
+def feedback_flush_loop():
+    while True:
+        time.sleep(30)
+        try:
+            if not _fb_read(): continue
+            with _fb_lock:
+                n = _fb_flush_locked(load_config())
+            if n: log("FEEDBACK", f"Servidor de volta: {n} relatorio(s) da fila enviados.", COLOR_GREEN)
+        except FeedbackUnreachable: pass
+        except Exception as e: log("FEEDBACK", f"Fila de feedback: {e}", COLOR_YELLOW)
 
 def backup_keys(cfg, field):
     """Chaves de reserva (campo <chave>_backup: uma por linha ou separadas por virgula)."""
@@ -3521,7 +3649,7 @@ def stream_model(model, messages, think, cfg, num_ctx=None, max_tokens=None, age
                         yield ev
                     return
                 except Exception as e:
-                    if got or i + 1 >= len(order) or not KEY_FAIL_RE.search(str(e)): raise
+                    if got or i + 1 >= len(order) or not KEY_FAIL_RE.search(str(e)) or POL_DEAD_RE.search(str(e)) or POL_MAINT_RE.search(str(e)): raise   # erro do MODELO (desativado, manutencao): outra chave nao resolve
                     _bad_keys[k] = time.time() + 600
                     log("CHAVES", f"Chave {i + 1} de {field.split('_')[0]} falhou ({str(e)[:80]}); usando a de reserva.", COLOR_YELLOW)
                     yield "status", "Chave principal falhou; usando a de reserva"
@@ -4321,7 +4449,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                     except ValueError as e: return self.send_json({**perm(), "error": str(e)})
                 log("SANDBOX", f"{a} {str(data.get('id') or data.get('template') or '')[:80]}", COLOR_CYAN)
                 if a == "create": return self.send_json({"ok": True, "id": lumesandbox.create(key, data.get("template"), data.get("name") or "").get("sandboxID")})
-                if a == "run": return self.send_json(lumesandbox.console(key, data.get("id"), data.get("command"), data.get("cwd") or ""))
+                if a == "ssh": return self.send_json(lumesandbox.open_ssh(data.get("id")))
                 return self.send_json(lumesandbox.action(key, data.get("id"), a))
             except (ValueError, OSError) as e: return self.send_json({"error": str(e)[:400]})
         if p == '/api/vm':   # so no proprio PC (LOCAL_ONLY_POST)
@@ -4370,6 +4498,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p == '/api/feedback_send':
             try: return self.send_json(send_feedback(load_config(), data))
             except Exception as e: return self.send_json({"error": str(e)[:200]}, 502)
+        if p == '/api/feedback_pending': return self.send_json({"pending": feedback_pending()})
         if p == '/api/tts':
             try: audio, mime = pol_tts(data.get("text"), data, load_config())
             except Exception as e: return self.send_json({"error": str(e)[:200]}, 502)
@@ -4576,6 +4705,12 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             if "log_full" in data:
                 cfg["log_full"] = bool(data["log_full"]); save_config(cfg)
             if "auto_reload" in data: cfg["auto_reload"] = bool(data["auto_reload"]); save_config(cfg)
+            if "maximize_full" in data:
+                cfg["maximize_full"] = bool(data["maximize_full"]); save_config(cfg); lumesnap.cobrir[0] = cfg["maximize_full"]
+                try:   # se ja esta maximizada, ajusta na hora
+                    hwnd = ctypes.windll.user32.FindWindowW(None, WINDOW_TITLE)
+                    if hwnd and lumesnap.enabled(hwnd) and ctypes.windll.user32.IsZoomed(hwnd): ctypes.windll.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0037)
+                except Exception: pass
             if "hw_accel" in data:
                 if data["hw_accel"] not in HW_MODES: return self.send_json({"error": "Opcao invalida."}, 400)
                 cfg["hw_accel"] = data["hw_accel"]; save_config(cfg)
@@ -4633,6 +4768,9 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             if d.get("day") != _utc_day(): d = {"day": _utc_day(), "n": 0.0, "offset": 0.0}
             d["offset"] = round(max(0.0, min(CF_NEURON_LIMIT * 10, v)) - d.get("n", 0.0), 3); cfg["cloudflare_neurons"] = d; save_config(cfg)
             return self.send_json({"ok": True, **cf_usage()})
+        if p == '/api/inject':   # mensagem para dentro de uma execucao do agente em andamento: entra quando a proxima ferramenta terminar
+            rid = str(data.get("rid") or "")
+            return self.send_json({"ok": bool(rid in req_stops and inbox_put(rid, data.get("id"), data.get("text")))})
         if p == '/api/stop':
             rid = str(data.get("rid") or "")
             log("STOP", "Parada solicitada pelo usuario" + (f" ({rid})" if rid else " (todas)"), COLOR_YELLOW)
@@ -5036,14 +5174,16 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             req_tokens = req_prompt = 0; req_seconds = 0.0   # para as estatisticas
             clean = list(messages)   # conversa sem as tentativas falhas e sem os pedidos de correcao (o plano B usa esta)
             failed_pending = False   # a ultima tentativa de chamar ferramenta falhou e ainda nao houve uma boa
+            if use_tools: emit({"agent": True})   # a interface sabe que pode mandar mensagens para dentro desta execucao
             for step in range(max_steps if use_tools else 1):
                 if step: emit({"step": step})   # a interface separa o pensamento de cada rodada em um bloco
-                full = ""
+                full = ""; native_calls = []   # native_calls: as chamadas desta rodada como o provedor mandou (com id), quando ele manda estruturadas
                 gen = stream_model(model, messages, think, cfg, num_ctx, gmax, **kw_model); splitter = ThinkSplitter()
                 try:
                     for kind, piece in gen:
                         if stopped(): break
                         if kind == "status": status(piece); continue
+                        if kind == "toolcalls": native_calls = piece; continue
                         if kind == "thinking":
                             send(piece, "thinking")
                             if verbose: term_stream(rid, "IA · RACIOCINIO", str(piece), COLOR_GRAY, model)
@@ -5185,7 +5325,21 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                 pair = [{"role": "assistant", "content": full},
                         {"role": "user", "content": L(f"Resultado da ferramenta {tool_name}:\n{joined}", f"Tool result for {tool_name}:\n{joined}") if len(calls) == 1 else L(f"Resultados das ferramentas:\n{joined}", f"Tool results:\n{joined}")}]
                 if shot_imgs: pair[1]["images"] = shot_imgs[-3:]   # a captura de tela volta como imagem na mesma mensagem do resultado
-                messages.extend(pair); clean.extend(pair)
+                inj = inbox_take(rid)   # o usuario escreveu enquanto a ferramenta rodava: vai junto com o resultado dela (varias = uma so mensagem)
+                if inj:
+                    said = "\n\n".join(x["text"] for x in inj)
+                    pair[1]["content"] = str(pair[1]["content"]) + L("\n\n[O USUARIO ENVIOU ESTA MENSAGEM ENQUANTO VOCE TRABALHAVA. Leve em conta e responda a ela:]\n", "\n\n[THE USER SENT THIS WHILE YOU WERE WORKING. Take it into account and answer it:]\n") + said
+                    emit({"injected": [x["id"] for x in inj], "text": said}); log("AGENTE", f"{len(inj)} mensagem(ns) do usuario entraram junto com o resultado da ferramenta", COLOR_CYAN)
+                # chamada de ferramenta NATIVA (como eu faco): o resultado volta numa mensagem "tool" ligada ao id da chamada. clean fica em texto, para o plano B e para outros provedores.
+                if native_calls and not denied and model.startswith("pol:") and _pol_native_bad.get(model[4:], 0) < time.time() and len(native_calls) == len(results_txt) == len(calls):
+                    lead = full.split("$$[TOOL", 1)[0].strip()
+                    npair = [{"role": "assistant", "content": lead, "tool_calls": [{"id": nc["id"], "type": "function", "function": {"name": nc["name"], "arguments": nc["args"]}} for nc in native_calls]}]
+                    npair += [{"role": "tool", "tool_call_id": nc["id"], "content": str(res)} for nc, (_n, res) in zip(native_calls, results_txt)]
+                    if shot_imgs: npair.append({"role": "user", "content": L("(captura de tela da ferramenta)", "(tool screenshot)"), "images": shot_imgs[-3:]})
+                    if inj: npair.append({"role": "user", "content": L("[O USUARIO ENVIOU ESTA MENSAGEM ENQUANTO VOCE TRABALHAVA. Leve em conta e responda a ela:]\n", "[THE USER SENT THIS WHILE YOU WERE WORKING. Take it into account and answer it:]\n") + "\n\n".join(x["text"] for x in inj)})
+                    messages.extend(npair); log("AGENTE", f"Chamada nativa: {len(native_calls)} ferramenta(s) devolvidas como mensagem tool", COLOR_GREEN)
+                else: messages.extend(pair)
+                clean.extend(pair)
                 if denied: break
                 status("Pensando")
             else:
@@ -5221,7 +5375,7 @@ def start_server():
     global httpd, _health_started
     use_account(load_config().get("active_account") or "")
     if not _health_started:   # teste de saude dos modelos novos (Aichixia, AIHubMix, LiteRouter) a cada 10 minutos
-        _health_started = True; _health_load(); threading.Thread(target=health_loop, daemon=True).start()
+        _health_started = True; _health_load(); threading.Thread(target=health_loop, daemon=True).start(); threading.Thread(target=feedback_flush_loop, daemon=True).start()
     handler = functools.partial(AppHandler, directory=RES_DIR)
     host = "0.0.0.0" if load_config().get("remote_enabled") and not OWNER_ONLY else "127.0.0.1"
     srv = None
@@ -5728,7 +5882,7 @@ def app_options():
     _hw = cfg.get("hw_accel", "auto"); _hw = _hw if _hw in HW_MODES else "auto"
     return {"frozen": FROZEN, "start_with_terminal": bool(cfg.get("start_with_terminal")), "terminal_open": terminal_is_open(), "start_with_windows": autostart_get(), "remote_enabled": bool(cfg.get("remote_enabled")),
             "tray": bool(cfg.get("tray_enabled")), "tray_available": tray_available(), "auto_update_models": bool(cfg.get("auto_update_models")), "log_full": bool(cfg.get("log_full")), "log_share": bool(cfg.get("log_share")), "feedback_set": bool(str(cfg.get("feedback_url") or "").strip()), "quick_hotkey": bool(cfg.get("quick_hotkey", True)), "quick_sel_hotkey": bool(cfg.get("quick_sel_hotkey", True)), "browser_ai": bool(cfg.get("browser_ai", True)), "browser_ext": (lumebrowser.info() if lumebrowser else {}), "browser_ext_dir": os.path.join(RES_DIR, "browser-extension"), "quick_style": cfg.get("quick_style", "mica"), "quick_available": sys.platform == "win32" and quick_unlocked(),
-            "hw_accel": _hw, "hw_accel_auto": hw_accel_decide("auto"), "gpu_names": gpu_names(), "auto_reload": bool(cfg.get("auto_reload", True)), "dev": not FROZEN,
+            "hw_accel": _hw, "hw_accel_auto": hw_accel_decide("auto"), "gpu_names": gpu_names(), "auto_reload": bool(cfg.get("auto_reload", True)), "maximize_full": bool(cfg.get("maximize_full", False)), "dev": not FROZEN,
             "version": VERSION, "platform": platform.platform(), "python": sys.version.split()[0], "data_dir": BASE_DIR, "has_log": os.path.exists(os.path.join(BASE_DIR, "lume.log")),
             "models_updated_at": cfg.get("models_updated_at", 0), "model_update": dict(model_update_state)}
 
@@ -5918,6 +6072,7 @@ class WindowApi:
         try:
             hwnd = _my_hwnd(WINDOW_TITLE); done = []
             if not hwnd: return False
+            lumesnap.cobrir[0] = bool(load_config().get("maximize_full", False))
             self._on_ui(lambda: done.append(lumesnap.enable(hwnd)), wait=True)
             return bool(done and done[0])
         except Exception as e:
@@ -5948,7 +6103,7 @@ class WindowApi:
                 class MI(ctypes.Structure): _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
                 mi = MI(); mi.cbSize = ctypes.sizeof(mi)
                 u.GetMonitorInfoW(u.MonitorFromWindow(hwnd, 2), ctypes.byref(mi))   # 2 = monitor mais proximo
-                w = mi.rcWork; target = (w.left, w.top, w.right - w.left, w.bottom - w.top)
+                w = mi.rcMonitor if lumesnap.cobrir[0] else mi.rcWork; target = (w.left, w.top, w.right - w.left, w.bottom - w.top - (2 if lumesnap.cobrir[0] else 0))
             else:
                 target = getattr(self, "_restore", (cur[0] + 60, cur[1] + 40, 1100, 800))
             u.SetWindowPos(hwnd, 0, *(int(v) for v in target), 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE

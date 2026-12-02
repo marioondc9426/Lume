@@ -954,10 +954,15 @@ if (typeof window !== 'undefined' && window.__LUME_WEB && window.addEventListene
         try {
             const r = await realFetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
             const v = await r.json(); if (!window.__LUME_BUILT || !(v.built > window.__LUME_BUILT) || v.built === offered) return; offered = v.built;
-            updateBanner('Tem uma versão nova do Lume.', 'Atualizar', async () => {
+            const aplicar = async () => {
                 try { for (const k of await caches.keys()) if (k.startsWith('lume-web')) await caches.delete(k); const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* recarrega assim mesmo */ }
                 location.reload();
-            }, false);
+            };
+            // atualizacao automatica: se ninguem esta gerando resposta (e a opcao nao foi desligada), aplica sozinho; o Lume guarda o chat e volta onde estava
+            let ocupado = false, desligado = false;
+            try { ocupado = typeof gens !== 'undefined' && Object.keys(gens).length > 0; desligado = typeof config !== 'undefined' && config.autoUpdate === false; } catch (e) { /* sem info: trata como livre */ }
+            if (!ocupado && !desligado) { aplicar(); return; }
+            updateBanner('Tem uma versão nova do Lume.', 'Atualizar', aplicar, false);
         } catch (e) { /* sem rede: tenta depois */ }
     };
     setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 15 * 60 * 1000);
