@@ -7,8 +7,18 @@ import WebKit
 class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private var web: WKWebView!
     private let nativeVersion = 2   // sobe quando o app nativo muda de um jeito que a pagina nova exige (manifest "min_native")
-    private let liveBase = "https://raw.githubusercontent.com/marioondc9426/Lume/ios-live/"
+    private let githubBase = "https://raw.githubusercontent.com/marioondc9426/Lume/ios-live/"
+    /// de onde baixar a atualizacao, na ordem: o servidor do dono (se o endereco foi guardado pela pagina, ex.: http://100.x.y.z:8000/ios-live/) e por ultimo o GitHub
+    private var liveBases: [String] {
+        var b: [String] = []
+        if let u = UserDefaults.standard.string(forKey: "lumeUpdateBase"), u.hasPrefix("http") { b.append(u.hasSuffix("/") ? u : u + "/") }
+        b.append(githubBase)
+        return b
+    }
     private var checked = false
+    private var checking = false
+    private var lastCheck = Date.distantPast
+    private var timer: Timer?
 
     private final class Box { var ok = false; var why = "" }
 
@@ -58,6 +68,14 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKSc
     override func viewDidLoad() {
         super.viewDidLoad()
         loadStart()
+        // procura de novo toda vez que o app volta para a frente e a cada 5 min com ele aberto (antes so procurava 1 vez por abertura)
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.checkIfDue(minGap: 30) }
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.checkIfDue(minGap: 240) }
+    }
+
+    private func checkIfDue(minGap: TimeInterval) {
+        guard checked, !checking, Date().timeIntervalSince(lastCheck) >= minGap else { return }
+        checkForUpdate()
     }
 
     private func loadStart() {
@@ -74,6 +92,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKSc
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "lume" else { return }
         if let s = message.body as? String, s == "reload" { loadStart(); return }
+        if let d = message.body as? [String: Any], let u = d["updateBase"] as? String { UserDefaults.standard.set(u.trimmingCharacters(in: .whitespaces), forKey: "lumeUpdateBase"); return }
         if let d = message.body as? [String: Any], let share = d["share"] as? [String: Any], let name = share["name"] as? String, let text = share["text"] as? String { shareFile(name: name, text: text) }
     }
 
@@ -109,17 +128,31 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKSc
     }
 
     private func checkForUpdate() {
+        checking = true; lastCheck = Date()
+        checkForUpdate(bases: liveBases, first: !checkedOnce)
+    }
+    private var checkedOnce = false
+
+    /// tenta cada origem em ordem (servidor do dono, depois GitHub); so avisa erro se todas falharem na primeira procura
+    private func checkForUpdate(bases: [String], first: Bool) {
+        guard let base = bases.first else {
+            checking = false
+            if first { notify("lumeUpdateFailed", "Não consegui procurar atualização (sem internet ou o servidor não respondeu). O Lume continua na versão que já está no aparelho.") }
+            return
+        }
+        let rest = Array(bases.dropFirst())
         let curBuilt = startDir().map { builtOf($0) } ?? 0
-        guard let url = URL(string: liveBase + "manifest.json?t=\(Int(Date().timeIntervalSince1970))") else { return }
+        guard let url = URL(string: base + "manifest.json?t=\(Int(Date().timeIntervalSince1970))") else { checkForUpdate(bases: rest, first: first); return }
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.timeoutInterval = 20
+        req.timeoutInterval = 8
         URLSession.shared.dataTask(with: req) { data, resp, err in
             guard err == nil, let http = resp as? HTTPURLResponse, http.statusCode == 200, let data = data,
                   let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                self.notify("lumeUpdateFailed", "Não consegui procurar atualização (sem internet ou o GitHub não respondeu). O Lume continua na versão que já está no aparelho.")
+                self.checkForUpdate(bases: rest, first: first)
                 return
             }
+            self.checkedOnce = true; self.checking = false
             if let minNative = m["min_native"] as? Int, minNative > self.nativeVersion {
                 self.notify("lumeUpdateFailed", "Há uma versão nova do Lume, mas ela precisa de um .ipa novo. Instale o .ipa mais recente.")
                 return
@@ -127,11 +160,11 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKSc
             let built = (m["built"] as? Int) ?? Int((m["built"] as? Double) ?? 0)
             if built <= curBuilt { return }   // ja esta na ultima
             guard let files = m["files"] as? [[String: Any]] else { return }
-            self.download(files: files, version: (m["version"] as? String) ?? "")
+            self.download(files: files, version: (m["version"] as? String) ?? "", base: base)
         }.resume()
     }
 
-    private func download(files: [[String: Any]], version: String) {
+    private func download(files: [[String: Any]], version: String, base: String) {
         let fm = FileManager.default
         let tmp = supportDir.appendingPathComponent("www-live-tmp", isDirectory: true)
         try? fm.removeItem(at: tmp)
@@ -153,7 +186,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKSc
         }
         DispatchQueue.global(qos: .utility).async {
             for (p, size) in items {
-                guard let enc = p.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), let url = URL(string: self.liveBase + enc) else {
+                guard let enc = p.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), let url = URL(string: base + enc) else {
                     try? fm.removeItem(at: tmp)
                     self.notify("lumeUpdateFailed", "Não consegui atualizar o Lume: endereço inválido de \(p).")
                     return

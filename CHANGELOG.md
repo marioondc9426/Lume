@@ -8,6 +8,14 @@ Como numerar:
 
 ## v5.0.01 (em desenvolvimento)
 
+- **Sincronização das conversas entre o celular e o PC.** O celular (iPhone/Android) manda só o que mudou e recebe o que mudou no PC: conversas novas, editadas e apagadas. Sozinho (ao abrir o app, ao voltar pra ele, depois de salvar e a cada minuto) ou no botão "Sincronizar agora". Se as duas pontas mexerem na mesma conversa, nada se perde: vale a do PC e a do celular vira "(conflito)". "Baixar tudo do servidor" refaz o celular a partir do PC. Funciona por uma senha própria (Configurações do PC > "Sincronizar com o celular") e o endereço do PC (Tailscale ou rede de casa). O servidor só lê o histórico quando ele muda e só responde quando o celular pergunta.
+- **Atualização do app do iPhone bem mais rápida.** Antes procurava atualização uma única vez por abertura (quem deixa o app em segundo plano nunca via). Agora procura toda vez que o app volta pra frente e a cada 5 minutos, e busca primeiro no PC (sem limite de requisições do GitHub), caindo para o GitHub se o PC não responder. Precisa instalar um .ipa novo uma vez.
+
+- Pollinations: adicionados Ling 3.2 Flash, Ling 3.2 Air, Gemini 4 Hydrogen (chigwell), DeepSeek V3.2 (MarcosFRG), Claude Haiku 5.5 (chigwell), Claude Sonnet 5.5 Stable e Kimi K3.1 Pro (vendouple).
+- Desenvolvimento: o servidor entrega o `dev-flags.js` opcional e detecta suas alterações; o modo só Pollinations filtra o seletor e impede envios com modelos de outros provedores.
+- Code: respostas normais não são confundidas com promessas de chamar ferramentas; o aviso de chamada inválida não persiste após a IA responder normalmente.
+- `read_file`: arquivos grandes podem ser lidos por partes com o deslocamento informado na resposta.
+
 - Ferramentas já executadas ficam agrupadas numa seta ("Executou N comandos ›") que abre e fecha, e o pensamento aparece embaixo, junto do status ("Pensando 52 s ›"), em vez de preso no topo da resposta.
 - Chamada de ferramenta nativa (Pollinations): o resultado volta numa mensagem `tool` ligada ao id da chamada, como nas APIs de verdade, em vez de um texto "Resultado da ferramenta". Se o provedor recusar, volta sozinho ao formato de texto.
 - Ferramentas redesenhadas: um cartao por chamada (chamada + resultado juntos) com estado (executando, ok, erro, bloqueada), alvo, previa da saida e, ao abrir, Entrada e Saida com botao Copiar; varias chamadas viram um trilho vertical.

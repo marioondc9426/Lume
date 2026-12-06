@@ -1535,6 +1535,27 @@
             <input type="text" id="ollama-url-input" placeholder="http://192.168.0.10:11434" autocomplete="off" spellcheck="false">
             <span class="hint">Opcional: endereço do Ollama do seu PC (OLLAMA_HOST=0.0.0.0).</span>
         </div>
+        <div class="form-group" id="sync-box" style="display:none">
+            <label>Sincronizar conversas com o PC</label>
+            <input type="text" id="sync-url" placeholder="Endereço do PC, ex.: 100.64.0.1:8000" autocomplete="off" spellcheck="false">
+            <input type="password" id="sync-token" placeholder="Senha do sincronismo (aparece nas Configurações do PC)" autocomplete="off" spellcheck="false" style="margin-top:6px">
+            <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="sync-auto"> Sincronizar sozinho</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                <button type="button" class="btn btn-secondary" id="sync-now">Sincronizar agora</button>
+                <button type="button" class="btn btn-secondary" id="sync-pull">Baixar tudo do servidor</button>
+            </div>
+            <span class="hint" id="sync-status">Não configurado.</span>
+            <span class="hint">Usa o Tailscale (ou a rede de casa) para falar com o Lume do PC. Se as duas versões da mesma conversa mudarem, o Lume guarda as duas (a do celular fica com "(conflito)" no título).</span>
+        </div>
+        <div class="form-group" id="sync-pc-box" style="display:none">
+            <label>Sincronizar com o celular</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="btn btn-secondary" id="sync-pc-show">Mostrar a senha do sincronismo</button>
+                <button type="button" class="btn btn-secondary" id="sync-pc-renew" style="display:none">Gerar outra senha</button>
+            </div>
+            <input type="text" id="sync-pc-token" readonly style="display:none;margin-top:6px" onclick="this.select()">
+            <span class="hint">No celular, em Configurações, ponha o endereço deste PC (o IP do Tailscale e a porta, ex.: 100.x.y.z:<span id="sync-pc-port">8000</span>) e esta senha. Quem tiver a senha lê e grava as suas conversas: não passe para ninguém. "Gerar outra senha" desconecta os celulares.</span>
+        </div>
         <div class="form-group" id="install-box" style="display:none">
             <label>Instalar o Lume</label>
             <button type="button" class="btn btn-secondary" id="install-btn">Instalar neste aparelho</button>
@@ -2697,6 +2718,7 @@
             if ((m = s.match(/^glm-(\d+(?:\.\d+)?v?)(?:-(.*))?$/))) return { base: 'GLM', ver: m[1].replace(/v$/, 'V'), psize: (m[2] || '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ') || 'Base' };
             if ((m = s.match(/^muse-(.+)$/))) return { base: 'Muse', ver: '', psize: m[1].split('-').filter(Boolean).map(w => /^\d+b$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(' ') };
             if ((m = s.match(/^(?:poolside-)?laguna-(\w+)-(\d+(?:\.\d+)?)/))) return { base: 'Laguna', ver: m[2], psize: m[1].toUpperCase() };
+            if ((m = s.match(/^ling-(\d+(?:\.\d+)?)(?:-(flash|air))?$/))) return { base: 'Ling', ver: m[1], psize: m[2] ? m[2][0].toUpperCase() + m[2].slice(1) : 'Base' };
             if ((m = s.match(/^minimax-m(\d+(?:\.\d+)?)(?:-(.*))?$/))) return { base: 'MiniMax', ver: 'M' + m[1], psize: (m[2] || '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ') || 'Base' };
             if ((m = s.match(/^gpt-oss[-:](\d+)b/))) return { base: 'GPT-OSS', ver: '', psize: m[1] + 'B' };
             if ((m = s.match(/^magistral-(small|medium)-?(\d{1,2}(?:\.\d+)?)?(?!\d)/))) return { base: 'Mistral', ver: 'Magistral ' + m[1][0].toUpperCase() + m[1].slice(1) + (m[2] ? ' ' + m[2] : ''), psize: SZ || 'Cloud' };
@@ -2839,10 +2861,12 @@
                     Object.keys(copy).sort((a, b) => a - b).forEach(id => { if (body.length <= 50e6) return; (copy[id].messages || []).forEach(m => { if (m.images && m.images.length) { m.images = []; m.imagesDropped = true; } }); body = JSON.stringify(copy); });
                     if (!historyWarned) { historyWarned = true; showInfo(tr('Histórico muito grande: as imagens das conversas mais antigas não foram guardadas no PC.'), 12000); }
                 }
-                fetch(API + '/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then(r => { if (!r.ok && !historyWarned) { historyWarned = true; showInfo(tr('Não consegui salvar o histórico no PC (grande demais ou erro). Apague conversas antigas com anexos.'), 12000); } }).catch(() => {}).finally(() => { if (historyBusy && Date.now() - historyBusy >= 250) historyBusy = 0; });
+                fetch(API + '/api/history', { method: 'POST', headers: histHeaders(), body }).then(r => { if (!r.ok && !historyWarned) { historyWarned = true; showInfo(tr('Não consegui salvar o histórico no PC (grande demais ou erro). Apague conversas antigas com anexos.'), 12000); } }).catch(() => {}).finally(() => { if (historyBusy && Date.now() - historyBusy >= 250) historyBusy = 0; });
             }, 300);
         }
         let historyWarned = false;
+        let histRev = null;   // revisao do historico quando a pagina o carregou: o servidor a usa para nao apagar conversas que chegaram do outro aparelho depois
+        const histHeaders = () => Object.assign({ 'Content-Type': 'application/json' }, histRev != null ? { 'X-Lume-Rev': String(histRev) } : {});
         async function loadFromServer() {
             if (window.lumeConta && !(await lumeConta.antesDeCarregar())) await new Promise(() => {});   // conta trancada: so a tela de senha (ela recarrega a pagina)
             try {
@@ -2854,7 +2878,7 @@
                 if (Array.isArray(s.memories)) globalMemories = s.memories;
             } catch (e) {}
             try {
-                const h = await (await fetch(API + '/api/history')).json();
+                const hr = await fetch(API + '/api/history'); const h = await hr.json(); histRev = hr.headers.get('X-Lume-Rev');
                 if (Object.keys(h).length) chats = h; else if (Object.keys(chats).length) saveToStorage();
             } catch (e) {}
             if (config.theme === 'kimi') config.theme = 'roxo';   // o tema "Kimi" (que e roxo) agora se chama "Roxo"
@@ -2864,6 +2888,48 @@
             selectedModel = modelById(config.model) ? config.model : 'qwen3.5:4b';
         }
 
+        // conversas que chegaram do outro aparelho (sincronismo com o celular): a pagina so troca quando esta parada, para nunca atrapalhar quem esta digitando ou recebendo resposta
+        let refreshingChats = false;
+        async function refreshChatsFromServer() {
+            if (refreshingChats || isGuest() || busy || streaming || (historyBusy && Date.now() - historyBusy < 4000)) return;
+            refreshingChats = true;
+            try {
+                const hr = await fetch(API + '/api/history'); if (!hr.ok) return;
+                const h = await hr.json(); if (!h || typeof h !== 'object' || Array.isArray(h)) return;
+                if (historyBusy && Date.now() - historyBusy < 4000) return;   // salvou enquanto a lista vinha: esta copia ja esta velha
+                let changed = false, reopen = false;
+                for (const id of Object.keys(h)) {
+                    if (JSON.stringify(h[id]) === JSON.stringify(chats[id])) continue;
+                    if (String(id) === String(currentChatId) && chats[id] && (chats[id].messages || []).length !== (h[id].messages || []).length) reopen = true;
+                    chats[id] = h[id]; changed = true;
+                }
+                for (const id of Object.keys(chats)) if (!(id in h) && String(id) !== String(currentChatId)) { delete chats[id]; changed = true; }   // apagada no outro aparelho
+                histRev = hr.headers.get('X-Lume-Rev');
+                if (changed) {
+                    try { if (!(window.lumeConta && lumeConta.protegida())) localStorage.setItem('thingmabobber_chats', JSON.stringify(chats)); } catch (e) {}
+                    renderSidebar(); if (reopen) loadChat(currentChatId);
+                }
+            } catch (e) {} finally { refreshingChats = false; }
+        }
+        window.addEventListener('lume-sync-applied', () => setTimeout(refreshChatsFromServer, 300));   // o celular: o sincronismo avisa quando trouxe algo
+        setInterval(async () => {   // o PC: de tempos em tempos pergunta se o celular mandou algo
+            if (document.visibilityState !== 'visible' || window.__lumeBackendRoutes || isGuest() || !auth.local) return;
+            try { const r = await (await fetch(API + '/api/sync/rev')).json(); if (r && r.rev != null && String(r.rev) !== String(histRev)) refreshChatsFromServer(); } catch (e) {}
+        }, 30000);
+        function setupSyncPcBox() {   // Configuracoes do PC: mostra a senha do sincronismo (so a janela do PC pede)
+            const box = $('sync-pc-box'); if (!box || window.__lumeBackendRoutes || !auth.local || isGuest()) return;
+            box.style.display = '';
+            const tok = $('sync-pc-token'), show = $('sync-pc-show'), renew = $('sync-pc-renew');
+            const ask = async renewIt => {
+                if (renewIt && !confirm('Gerar outra senha desconecta os celulares que já usam a atual. Continuar?')) return;
+                try {
+                    const d = await (await fetch(API + '/api/sync/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ renew: !!renewIt }) })).json();
+                    if (!d.token) return; tok.value = d.token; tok.style.display = ''; renew.style.display = ''; show.textContent = 'Esconder a senha'; if (d.port) $('sync-pc-port').textContent = d.port;
+                } catch (e) { showInfo(tr('Não consegui pedir a senha ao servidor.'), 6000); }
+            };
+            show.addEventListener('click', () => { if (tok.style.display === 'none') ask(false); else { tok.value = ''; tok.style.display = 'none'; renew.style.display = 'none'; show.textContent = 'Mostrar a senha do sincronismo'; } });
+            renew.addEventListener('click', () => ask(true));
+        }
         const isGuest = () => auth.role === 'guest';
         const blockedFeature = f => isGuest() && !!auth.guest && auth.guest.blocked_features.includes(f);
         const GUEST_MSG = { disabled: 'Sua conta está desativada.', guest_daily_limit: 'Você atingiu o limite de respostas de hoje.', guest_rate: 'Calma! Muitas respostas em pouco tempo. Tente de novo em instantes.',
@@ -2908,6 +2974,7 @@
             if (isGuest() || (!auth.local && !auth.allow_remote_code)) document.querySelector('.tab[data-tab="code"]').style.display = 'none';
             if (isGuest()) setInterval(guestPoll, 8000);
             initStep = 'loadFromServer'; if (auth.local || auth.authed) await loadFromServer(); else showConnectBanner();
+            try { setupSyncPcBox(); } catch (e) {}
             initStep = 'loadCustomThemes'; await loadCustomThemes();
             initStep = 'applyBaseTheme'; applyBaseTheme(config.theme);
             initStep = 'phoneSetup'; phoneSetup();
@@ -3026,7 +3093,7 @@
             currentTab = tab; document.body.dataset.tab = tab; paintHero();
             document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
             const valid = availIn(tab);
-            if (!valid.some(m => m.id === selectedModel)) selectedModel = pickDefault(valid).id;
+            if (valid.length && !valid.some(m => m.id === selectedModel)) selectedModel = pickDefault(valid).id;
             const lm = modelById(lastLocalModel);
             if (!lm || !lm.tabs.includes(tab) || !isAvail(lm)) { const l = valid.find(m => !m.cloud && !m.heavy); if (l) lastLocalModel = l.id; }
             renderModelOptions();
@@ -4842,6 +4909,8 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
             if (/^\/(?:imagem|image|img)(?:\s|$)/i.test(text)) { imageCommand(chatId, text); return; }
             if (text.startsWith('/rename ')) { const n = text.slice(8).trim(); if (n) { chat.title = n; saveToStorage(); renderSidebar(); } clearPrompt(); return; }
             if (isGuest() && Object.keys(gens).some(id => id !== chatId)) { showInfo('Espere a outra conversa terminar: sua conta responde uma de cada vez.'); return; }   // o servidor so deixa 1 por amigo
+            const selected = modelById(selectedModel);
+            if (SO_POLLI && (!selected || (!selected.pol && !selected.auto))) { showInfo('Modo só Pollinations: escolha um modelo do Pollinations.', 7000); return; }
 
             const imgs = pendingImages.slice(), files = pendingFiles.slice();
             if (!modelById(selectedModel).vision && (imgs.length || chat.messages.some(m => m.images && m.images.length))) {   // so avisa: as imagens ficam no chat, mas o modelo nao as recebe
@@ -4977,6 +5046,7 @@ mathbbR ℝ|mathbbN ℕ|mathbbZ ℤ|mathbbQ ℚ|mathbbC ℂ`.split('|').map(x =>
         async function runTurn(chatId, opts) {
             if (window.lumePago && !lumePago.mensagem(opts.model)) return;   // limites do modo com planos
             const chat = chats[chatId], fork = opts.fork || null; let model = modelById(opts.model);
+            if (SO_POLLI && (!model || (!model.pol && !model.auto))) { showInfo('Modo só Pollinations: escolha um modelo do Pollinations.', 7000); return; }
             const isCode = tabOf(chatId) === 'code', isCur = () => chatId === currentChatId;
             // Lume Auto (libs/lume-router.js): olha o pedido, escolhe o modelo mais apropriado/estavel/rapido e deixa o resto da lista como reserva
             let routePlan = null, autoSw = false;

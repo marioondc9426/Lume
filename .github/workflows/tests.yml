@@ -23,10 +23,12 @@ jobs:
         run: pip install -r requirements.txt
       - name: Sintaxe (Python e JavaScript)
         run: |
-          python -m py_compile app.py guests.py tls.py build_exe.py build_linux.py
+          python -m py_compile app.py lumesync.py guests.py tls.py build_exe.py build_linux.py
           node --check ios/lume-backend.js
           for f in libs/lume-*.js libs/providers.js; do node --check "$f"; done
       - name: Testes do Python
         run: python -m unittest discover tests -v
       - name: Teste do backend do iPhone
         run: node tests/test_ios_backend.js
+      - name: Teste da sincronizacao (celular <-> servidor)
+        run: node tests/test_ios_sync.js

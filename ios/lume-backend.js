@@ -746,8 +746,11 @@ const ROUTES = {
     'GET /api/server_info': () => json({ remote_enabled: false, allow_remote_code: false, password: '', password_required: false, internet_password_required: false, owner_link_enabled: false, owner_code: '', port: 0, configured_port: 0, listening: '', addresses: [], https_addresses: [], devices: [] }),
     'GET /api/update_check': () => json({ available: false, error: 'No iPhone o Lume se atualiza sozinho ao abrir (avisa se nao conseguir).' }),
     'GET /api/tunnel': () => json({ running: false, url: '', error: '', tool: '', cloudflared: false, tailscale: {}, port: 0 }),
-    'GET /api/history': async () => json(await kv.get('history', {})),
-    'POST /api/history': async (u, b) => { await kv.set('history', b || {}); return json({ ok: true }); },
+    'GET /api/history': async () => { const r = json(await kv.get('history', {})); r.headers.set('X-Lume-Rev', String(SYNC.epoch())); return r; },
+    'POST /api/history': async (u, b, init) => { await kv.set('history', await SYNC.protect(b || {}, SYNC.headerOf(init, 'X-Lume-Rev'))); SYNC.afterSave(); return json({ ok: true }); },
+    'GET /api/sync_state': () => json(SYNC.state()),
+    'POST /api/sync_config': async (u, b) => { SYNC.setCfg(b || {}); return json(SYNC.state()); },
+    'POST /api/sync_now': async (u, b) => json(await SYNC.run(true, b && b.mode)),
     'GET /api/state': async () => json(await kv.get('state', {})),
     'POST /api/state': async (u, b) => { await kv.set('state', b || {}); return json({ ok: true }); },
     'GET /api/custom_themes': async () => { const t = await kv.get('themes', {}); return json(Object.keys(t).sort().map(n => Object.assign({}, t[n], { name: n }))); },
@@ -989,13 +992,121 @@ if (typeof window !== 'undefined' && window.__LUME_WEB && window.addEventListene
     document.addEventListener('DOMContentLoaded', () => { const b = document.getElementById('install-btn'); if (b) b.addEventListener('click', doInstall); paintInstall(); pill(); });
 }
 
+// ---------------------------------------------------------------- sincronizacao das conversas com o servidor Lume (o PC / o Dell; as regras ficam em lumesync.py)
+// O celular manda so o que mudou e o servidor devolve o que mudou la. Se os dois mexeram na mesma conversa, nada se perde (a do celular vira "(conflito)").
+const SYNC = (() => {
+    const DEF = { url: '', token: '', auto: true, account: '' };
+    const cfg = () => Object.assign({}, DEF, LS.get('sync_cfg', {}));
+    const normUrl = v => { v = String(v || '').trim().replace(/\/+$/, ''); if (v && !/^https?:\/\//i.test(v)) v = 'http://' + v; return v; };
+    const device = () => (window.__LUME_ANDROID ? 'android' : window.__LUME_WEB ? 'web' : 'iphone');
+    const hashOf = chat => { const s = JSON.stringify(chat); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + ':' + s.length; };
+    let epoch = 1, running = false, again = false, timer = null, lastRun = 0;
+    const touched = new Map(), removed = new Map();   // conversas que o sync mexeu (id -> epoch): protegem contra a pagina salvar um historico velho por cima
+    let st = { state: 'off', last: 0, msg: '', chats: 0, conflicts: 0 };
+    const tell = () => { try { window.dispatchEvent(new CustomEvent('lume-sync-status', { detail: state() })); } catch (e) { /* sem janela */ } };
+    const state = () => { const c = cfg(); return Object.assign({}, st, { url: c.url, hasToken: !!c.token, auto: c.auto, account: c.account, running }); };
+    const setCfg = b => {
+        const c = cfg();
+        if (b.url !== undefined) c.url = normUrl(b.url);
+        if (b.token !== undefined && String(b.token).trim()) c.token = String(b.token).trim();
+        if (b.clearToken) c.token = '';
+        if (b.auto !== undefined) c.auto = !!b.auto;
+        if (b.account !== undefined) c.account = String(b.account || '').trim().slice(0, 40);
+        LS.set('sync_cfg', c); st = Object.assign({}, st, { state: c.url && c.token ? (st.state === 'off' ? 'idle' : st.state) : 'off', msg: '' }); announce(); schedule(); tell();
+    };
+    // o app nativo do iPhone procura a atualizacao neste mesmo servidor antes de tentar o GitHub (quem nao e o app nativo ignora)
+    const announce = () => { try { window.webkit.messageHandlers.lume.postMessage({ updateBase: cfg().url ? cfg().url + '/ios-live/' : '' }); } catch (e) { /* nao e o app do iPhone */ } };
+    const metaKey = c => 'syncmeta:' + ACCT + '|' + c.url + '|' + c.account;
+    const timeout = (ms) => { const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms); return { signal: ctl.signal, done: () => clearTimeout(t) }; };
+
+    async function run(manual, mode) {
+        const c = cfg();
+        if (!c.url || !c.token) { st = Object.assign({}, st, { state: 'off', msg: 'Falta o endereço do servidor e a senha.' }); tell(); return state(); }
+        if (!manual && !c.auto) return state();
+        if (running) { again = true; return state(); }
+        running = true; lastRun = Date.now(); st = Object.assign({}, st, { state: 'syncing', msg: '' }); tell();
+        try {
+            const key = metaKey(c);
+            let meta = await kv.rawGet(key, null);
+            if (!meta || typeof meta !== 'object') meta = { since: 0, base: {}, hash: {} };
+            if (mode === 'pull') meta = { since: 0, base: {}, hash: {} };   // "Baixar tudo do servidor": como se fosse a primeira vez
+            const hist = await kv.get('history', {});
+            const snap = {}, changes = {}, dels = [];
+            for (const [id, chat] of Object.entries(hist)) { snap[id] = hashOf(chat); if (mode !== 'pull' && meta.hash[id] !== snap[id]) changes[id] = { base: meta.base[id] || 0, chat }; }
+            const known = Object.keys(meta.hash);
+            for (const id of known) if (!(id in hist)) dels.push(id);
+            let skippedDeletes = 0;
+            if (dels.length > 5 && dels.length > known.length / 2) skippedDeletes = dels.length;   // sumiu quase tudo deste aparelho: provavelmente o armazenamento falhou; nao apaga no servidor
+            else if (mode !== 'pull') for (const id of dels) changes[id] = { base: meta.base[id] || 0, chat: null };
+            const t = timeout(60000);
+            let r;
+            try {
+                r = await realFetch(c.url + '/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + c.token }, body: JSON.stringify({ since: meta.since, client: device(), account: c.account, changes }), signal: t.signal });
+            } finally { t.done(); }
+            if (r.status === 401) throw new Error('Senha do sincronismo errada (veja a do PC em Configurações).');
+            if (r.status === 423) throw new Error('Essa conta tem senha no servidor; o sincronismo não entra nela.');
+            if (!r.ok) { let m = ''; try { m = (await r.json()).error || ''; } catch (e) { /* sem corpo */ } throw new Error('O servidor recusou' + (m ? ': ' + m : ' (' + r.status + ')') + '.'); }
+            const out = await r.json();
+            // o que o servidor aceitou
+            for (const [id, rev] of Object.entries(out.ack || {})) {
+                if (changes[id] && changes[id].chat === null) { delete meta.hash[id]; delete meta.base[id]; } else if (id in snap) { meta.base[id] = rev; meta.hash[id] = snap[id]; }
+            }
+            // o que veio de la (a pagina pode ter mexido nas conversas enquanto o pedido ia: essas ficam para a proxima rodada)
+            const cur = await kv.get('history', {}); let got = 0, gone = 0;
+            const mexeu = id => (id in snap) ? (!(id in cur) || hashOf(cur[id]) !== snap[id]) : (id in cur);   // a pagina criou, mudou ou apagou esta conversa enquanto o pedido ia
+            for (const [id, x] of Object.entries(out.chats || {})) {
+                if (mexeu(id)) continue;
+                if (id in cur && hashOf(cur[id]) === hashOf(x.chat)) { meta.base[id] = x.rev; meta.hash[id] = hashOf(x.chat); continue; }
+                cur[id] = x.chat; meta.base[id] = x.rev; meta.hash[id] = hashOf(x.chat); epoch++; touched.set(id, epoch); got++;
+            }
+            for (const id of out.deleted || []) {
+                if (mexeu(id)) continue;
+                if (id in cur) { delete cur[id]; epoch++; removed.set(id, epoch); gone++; }
+                delete meta.base[id]; delete meta.hash[id];
+            }
+            if (got || gone) await kv.set('history', cur);
+            meta.since = out.rev || meta.since; await kv.rawSet(key, meta);
+            st = { state: 'ok', last: Date.now(), msg: (skippedDeletes ? 'Atenção: sumiram ' + skippedDeletes + ' conversas deste aparelho; não apaguei no servidor. Use "Baixar tudo do servidor" se foi sem querer. ' : '') + (got || gone ? got + ' nova(s)/atualizada(s), ' + gone + ' apagada(s). ' : '') + ((out.conflicts || []).length ? (out.conflicts.length + ' conflito(s): guardei as duas versões.') : ''), chats: Object.keys(cur).length, conflicts: (out.conflicts || []).length };
+            if (got || gone || (out.conflicts || []).length) { try { window.dispatchEvent(new CustomEvent('lume-sync-applied', { detail: { got, gone } })); } catch (e) { /* sem janela */ } }
+        } catch (e) {
+            const m = e && e.name === 'AbortError' ? 'O servidor demorou demais.' : (e && e.message && !/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? e.message : 'Não consegui falar com o servidor. Ele está ligado? O Tailscale está conectado?');
+            st = Object.assign({}, st, { state: 'error', msg: m });
+            if (manual) report('SYNC', m);
+        } finally {
+            running = false; tell();
+            if (again) { again = false; setTimeout(() => run(false), 1500); }
+        }
+        return state();
+    }
+    function schedule() {
+        clearInterval(timer); timer = null;
+        const c = cfg(); if (!c.url || !c.token || !c.auto) return;
+        timer = setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') { if (Date.now() - lastRun > 50000) run(false); } }, 60000);
+    }
+    let afterTimer = null;
+    const afterSave = () => { const c = cfg(); if (!c.url || !c.token || !c.auto) return; clearTimeout(afterTimer); afterTimer = setTimeout(() => run(false), 8000); };
+    async function protect(posted, ep) {
+        const n = parseInt(ep, 10); if (!Number.isFinite(n)) return posted;
+        const cur = await kv.get('history', {});
+        for (const [id, at] of touched) if (at > n && !(id in posted) && cur[id] && !removed.has(id)) posted[id] = cur[id];   // chegou do servidor depois que a pagina carregou
+        for (const [id, at] of removed) if (at > n && id in posted) delete posted[id];   // apagada la depois que a pagina carregou
+        return posted;
+    }
+    if (typeof document !== 'undefined' && typeof window.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastRun > 20000) run(false); });
+        window.addEventListener('online', () => run(false));
+        document.addEventListener('DOMContentLoaded', () => { announce(); schedule(); setTimeout(() => run(false), 3000); });
+    }
+    return { run, state, setCfg, protect, afterSave, epoch: () => epoch, headerOf: (init, name) => { try { const h = init && init.headers; if (!h) return null; if (typeof h.get === 'function') return h.get(name); const k = Object.keys(h).find(x => x.toLowerCase() === name.toLowerCase()); return k ? h[k] : null; } catch (e) { return null; } } };
+})();
+
 window.fetch = async function (input, init) {
     let u; try { u = new URL(typeof input === 'string' ? input : input.url, location.href); } catch (e) { return realFetch(input, init); }
     if (!u.pathname.startsWith('/api/')) return realFetch(input, init);
     const method = String((init && init.method) || (typeof input !== 'string' && input.method) || 'GET').toUpperCase(); let body = null;
     if (method === 'POST') { try { body = JSON.parse((init && init.body) || (typeof input !== 'string' && await input.text()) || '{}'); } catch (e) { body = {}; } }
     const h = ROUTES[method + ' ' + u.pathname];
-    try { return h ? await h(u, body) : NOPE(); } catch (e) { report('ERRO', method + ' ' + u.pathname + ': ' + ((e && e.stack) || e)); return json({ error: String(e && e.message || e).slice(0, 200) }, 500); }
+    try { return h ? await h(u, body, init) : NOPE(); } catch (e) { report('ERRO', method + ' ' + u.pathname + ': ' + ((e && e.stack) || e)); return json({ error: String(e && e.message || e).slice(0, 200) }, 500); }
 };
 window.__lumeBackendRoutes = ROUTES;
 
@@ -1064,5 +1175,27 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const box = document.getElementById('ollama-url-box'); if (!box) return; box.style.display = '';
     const inp = document.getElementById('ollama-url-input'); loadConfig().then(c => { inp.value = c.ollama_url || ''; });
     inp.addEventListener('change', async () => { const c = Object.assign({}, await loadConfig()); c.ollama_url = inp.value.trim(); await saveConfig(c); });
+});
+
+// "Sincronizar conversas com o PC" (Configuracoes): endereco e senha do servidor, sincronizar agora e baixar tudo
+if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', () => {
+    const box = document.getElementById('sync-box'); if (!box) return; box.style.display = '';
+    const url = document.getElementById('sync-url'), tok = document.getElementById('sync-token'), auto = document.getElementById('sync-auto'), now = document.getElementById('sync-now'), pull = document.getElementById('sync-pull'), status = document.getElementById('sync-status');
+    const paint = s => {
+        let t;
+        if (s.state === 'syncing') t = 'Sincronizando…';
+        else if (s.state === 'error') t = '⚠ ' + s.msg;
+        else if (s.state === 'ok') t = '✓ Sincronizado' + (s.last ? ' às ' + new Date(s.last).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '') + (s.chats != null ? ' · ' + s.chats + ' conversas' : '') + (s.msg ? ' · ' + s.msg : '');
+        else t = s.msg || (s.url && s.hasToken ? 'Pronto para sincronizar.' : 'Não configurado: ponha o endereço do PC e a senha.');
+        status.textContent = t;
+    };
+    const s0 = SYNC.state(); url.value = s0.url; auto.checked = s0.auto; tok.placeholder = s0.hasToken ? '•••••• (senha salva)' : 'Senha do sincronismo (aparece nas Configurações do PC)'; paint(s0);
+    const first = () => { const s = SYNC.state(); if (s.url && s.hasToken) SYNC.run(true); };
+    url.addEventListener('change', () => { SYNC.setCfg({ url: url.value }); url.value = SYNC.state().url; first(); });
+    tok.addEventListener('change', () => { if (!tok.value.trim()) return; SYNC.setCfg({ token: tok.value }); tok.value = ''; tok.placeholder = '•••••• (senha salva)'; first(); });
+    auto.addEventListener('change', () => SYNC.setCfg({ auto: auto.checked }));
+    now.addEventListener('click', () => SYNC.run(true));
+    pull.addEventListener('click', () => { let ok = true; try { ok = confirm('Isso troca as conversas deste aparelho pelas do servidor quando forem diferentes (as que só existem aqui ficam). Continuar?'); } catch (e) { /* sem confirm: segue */ } if (ok) SYNC.run(true, 'pull'); });
+    window.addEventListener('lume-sync-status', e => paint(e.detail));
 });
 })();

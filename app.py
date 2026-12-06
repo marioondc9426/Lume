@@ -102,6 +102,7 @@ import lumevm   # maquinas virtuais
 import lumesandbox   # sandboxes da Pollinations
 import lumedecide   # decisoes com o D3
 import lumesnap   # encaixe de janelas do Windows
+import lumesync   # sincronizacao das conversas com o celular
 # Provedores compativeis com a API da OpenAI que o Lume usa so com os modelos gratis: prefixo -> (campo da chave, endereco, nome, segundos entre testes de saude)
 AC_URL = "https://www.aichixia.xyz/api/v1"; AH_URL = "https://aihubmix.com/v1"; LR_URL = "https://api.literouter.com/v1"; PX_URL = "https://api.paxsenix.org/v1"; VD_URL = "https://api.voidai.app/v1"; TK_URL = "https://api.tokenreply.com/v1"
 def _load_provider_registry():
@@ -548,6 +549,7 @@ def load_config():
     cfg.setdefault("internet_password_required", True)   # False = quem abrir o endereco publico (tunel) entra como dono, sem senha
     cfg.setdefault("owner_link_enabled", False)  # link secreto /owner-CODIGO: entra com acesso total (como a janela do PC)
     cfg.setdefault("owner_code", "")
+    cfg.setdefault("sync_token", "")             # senha do sincronismo com o celular (nasce quando o dono pede)
     cfg.setdefault("port", PORT)
     cfg.setdefault("feedback_url", ""); cfg.setdefault("feedback_key", "")   # servidor do lume-feedback (Enviar feedback)
     cfg.setdefault("exa_api_key", "")            # pesquisa feita para IAs (exa.ai); vazio = usa DuckDuckGo
@@ -694,7 +696,7 @@ def account_folder(name):
     return OWNER_DIR if (not name or name == OWNER_NAME) else os.path.join(ACCOUNTS_DIR, name)
 
 # ---------------------------------------------------------------- importar o seu config.json (chaves e opcoes)
-CONFIG_IMPORT_DENY = re.compile(r"password|^tokens$|owner|remote|^port$|https_port|active_account|guest|cloudflare_blocked|_neurons|_probe|cert", re.I)   # nunca vem de um arquivo: senha, sessoes, portas, acesso remoto, contas
+CONFIG_IMPORT_DENY = re.compile(r"password|^tokens$|sync_token|owner|remote|^port$|https_port|active_account|guest|cloudflare_blocked|_neurons|_probe|cert", re.I)   # nunca vem de um arquivo: senha, sessoes, portas, acesso remoto, contas
 
 def import_config(new, cfg):
     """Junta o config.json de outra instalacao nesta: so campos que ja existem aqui e com o mesmo tipo (texto, numero, lista...), menos os de seguranca.
@@ -752,6 +754,118 @@ def merge_state(a, b):
             out["memories"] = list(out.get("memories", [])) + [m for m in v if json.dumps(m, sort_keys=True, ensure_ascii=False) not in seen]
         elif k not in out: out[k] = v
     return out
+
+# ---------------------------------------------------------------- sincronizacao de conversas com o celular (veja lumesync.py)
+SYNC_LOCK = threading.RLock()
+SYNC_CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": "X-Lume-Rev"}
+_sync_cache = {}   # caminho -> (mtime, tamanho, dados): so relê o arquivo se ele mudou (o servidor quase nao gasta CPU esperando)
+
+def sync_token(renew=False):
+    """Senha do sincronismo: o celular manda ela no cabecalho Authorization. Nasce na primeira vez que o dono pede (ou ao renovar)."""
+    cfg = load_config()
+    if renew or not cfg.get("sync_token"):
+        cfg["sync_token"] = secrets.token_urlsafe(24); save_config(cfg)
+    return cfg["sync_token"]
+
+def sync_authorized(header):
+    tok = str(load_config().get("sync_token") or "")
+    got = str(header or "")
+    if got.lower().startswith("bearer "): got = got[7:]
+    return bool(tok) and secrets.compare_digest(got.strip(), tok)
+
+def _read_cached(path, default):
+    try: st = os.stat(path)
+    except OSError: return copy.deepcopy(default)
+    key = (st.st_mtime_ns, st.st_size); hit = _sync_cache.get(path)
+    if hit and hit[0] == key: return hit[1]
+    data = _read_json(path, default); _sync_cache[path] = (key, data); return data
+
+def sync_account_dir(account):
+    """Pasta da conta pedida pelo celular ('' = a conta do dono). Devolve (pasta, erro)."""
+    raw = str(account or "").strip()
+    if not raw or raw == OWNER_NAME: name = ""
+    else:
+        name = safe_account_name(raw)
+        if not name: return None, "nome de conta invalido"
+        name = canon_account(name)
+        if name is None: return None, "nome de conta invalido"
+    if name and name != ACTIVE_ACCOUNT and AUTH.has(account_key(name)): return None, "conta com senha"
+    if not name and ACTIVE_ACCOUNT == "" and AUTH.has(account_key("")): return None, "conta do dono com senha"
+    d = account_folder(name)
+    if name:
+        meta = os.path.join(d, "account.json"); os.makedirs(d, exist_ok=True)
+        if not os.path.exists(meta): _write_json(meta, {"name": name, "role": "account", "created": time.time(), "note": "Conta criada pelo sincronismo do celular."})
+        elif (_read_json(meta, {}) or {}).get("role") not in ("iphone", "account"): return None, "conta de amigo"
+    return d, ""
+
+def sync_rev(account=""):
+    """Revisao atual das conversas da conta, so lendo o registro (a pagina do PC pergunta isso de tempos em tempos; so o sync do celular a faz subir)."""
+    d, err = sync_account_dir(account)
+    if err: return 0
+    meta = _read_cached(os.path.join(d, "sync-meta.json"), None)
+    return int(meta.get("rev", 0)) if isinstance(meta, dict) else 0
+
+def sync_run(account, req):
+    """Aplica o pedido do celular nas conversas da conta e devolve (codigo http, resposta)."""
+    d, err = sync_account_dir(account)
+    if err: return 423 if "senha" in err else 403, {"error": err}
+    hp, mp = os.path.join(d, "history.json"), os.path.join(d, "sync-meta.json")
+    with SYNC_LOCK:
+        hist = load_history() if d == account_folder(ACTIVE_ACCOUNT) else (lambda x: x if isinstance(x, dict) else {})(_read_json(hp, {}))
+        meta = _read_json(mp, None)
+        if not isinstance(meta, dict) or "chats" not in meta: meta = lumesync.new_meta()
+        lumesync.prune_meta(meta)
+        out = lumesync.apply_sync(meta, hist, req)
+        if out["applied"]: _write_json(hp, hist)
+        _write_json(mp, meta)
+        log("SYNC", f"{req.get('client') or 'celular'}: {out['applied']} recebida(s), {len(out['chats'])} enviada(s), {len(out['deleted'])} apagada(s)" + (f", {len(out['conflicts'])} conflito(s)" if out["conflicts"] else ""), COLOR_GRAY)
+        return 200, out
+
+def sync_protect_history(posted, client_rev, account=""):
+    """O PC salva o historico inteiro; conversas que chegaram do celular depois que a pagina do PC carregou nao podem sumir por isso."""
+    try: client_rev = int(client_rev)
+    except (TypeError, ValueError): return posted
+    d, err = sync_account_dir(account)
+    if err or not isinstance(posted, dict): return posted
+    with SYNC_LOCK:
+        cur = load_history(); meta = _read_json(os.path.join(d, "sync-meta.json"), None)
+        if not isinstance(meta, dict) or "chats" not in meta: return posted
+        for cid, chat in cur.items():
+            m = meta["chats"].get(cid)
+            if cid not in posted and m and not m.get("del") and m.get("rev", 0) > client_rev: posted[cid] = chat   # nasceu/mudou no celular depois que a pagina carregou
+        return posted
+
+IOS_LIVE_LOCK = threading.Lock()
+_ios_live = {"t": 0.0}
+
+def ios_live_dir():
+    """Pasta com a pagina do iPhone pronta (manifest.json + arquivos) para o app se atualizar por aqui, sem passar pelo GitHub.
+    Monta de novo (ios/build_www.py) quando algum arquivo da pagina mudou, no maximo a cada 20 s. So no codigo-fonte (o .exe nao tem o script)."""
+    out = os.path.join(BASE_DIR, "ios-live")
+    script = os.path.join(RES_DIR, "ios", "build_www.py")
+    if not os.path.isfile(script): return out if os.path.isfile(os.path.join(out, "manifest.json")) else None
+    with IOS_LIVE_LOCK:
+        if time.time() - _ios_live["t"] < 20 and os.path.isfile(os.path.join(out, "manifest.json")): return out
+        _ios_live["t"] = time.time()
+        built = os.path.join(out, "version.json"); built_at = os.path.getmtime(built) if os.path.isfile(built) else 0
+        newest = 0
+        for sub in ("index.html", "ios", "icons", "fonts", "libs"):
+            p = os.path.join(RES_DIR, sub)
+            if os.path.isfile(p): newest = max(newest, os.path.getmtime(p))
+            else:
+                for root, dirs, files in os.walk(p):
+                    if os.path.basename(root) in ("www", "__pycache__", "build", "node_modules"): dirs[:] = []; continue
+                    for f in files:
+                        try: newest = max(newest, os.path.getmtime(os.path.join(root, f)))
+                        except OSError: pass
+        if newest > built_at or not os.path.isfile(os.path.join(out, "manifest.json")):
+            try:
+                r = subprocess.run([sys.executable, script, "--out", out, "--no-icon"], capture_output=True, text=True, timeout=120, cwd=RES_DIR)
+                if r.returncode: log("SYNC", "Nao consegui montar a pagina do iPhone: " + (r.stderr or r.stdout)[-200:], COLOR_RED); return None
+                log("SYNC", "Pagina do iPhone montada para as atualizacoes pelo Dell.", COLOR_GRAY)
+            except Exception as e:
+                log("SYNC", f"Nao consegui montar a pagina do iPhone: {e}", COLOR_RED); return None
+        return out
 
 # (a conta ativa e carregada em start_server: aqui a config ainda nao pode ser lida)
 
@@ -1496,7 +1610,7 @@ Para chamar uma ferramenta, escreva EXATAMENTE neste formato e PARE de escrever 
 $$[TOOL: nome] {"argumento": "valor"}$$
 Ferramentas:
 - list_files {"path": "."} : lista os arquivos de uma pasta
-- read_file {"path": "arquivo.txt"} : le um arquivo
+- read_file {"path": "arquivo.txt", "offset": 0} : le ate 8000 caracteres; se houver mais, use o proximo offset informado para continuar (offset e opcional)
 - write_file {"path": "arquivo.txt", "content": "texto"} : cria ou sobrescreve um arquivo INTEIRO (pede permissao)
 - edit_file {"path": "arquivo.txt", "old": "trecho exato", "new": "trecho novo"} : troca SO um trecho do arquivo (pede permissao). Prefira esta para mudancas pequenas: leia o arquivo antes e copie o trecho "old" exatamente como esta; ele precisa aparecer uma unica vez (inclua linhas ao redor se precisar). Opcional: "replace_all": true
 - cmd {"command": "dir"} : executa no CMD (pede permissao)
@@ -1537,7 +1651,7 @@ To call a tool, write EXACTLY this format and STOP writing right after it:
 $$[TOOL: name] {"argument": "value"}$$
 Tools:
 - list_files {"path": "."} : list the files in a folder
-- read_file {"path": "file.txt"} : read a file
+- read_file {"path": "file.txt", "offset": 0} : read up to 8000 characters; if more remain, use the indicated next offset to continue (offset is optional)
 - write_file {"path": "file.txt", "content": "text"} : create or overwrite a WHOLE file (asks permission)
 - edit_file {"path": "file.txt", "old": "exact snippet", "new": "new snippet"} : replace ONLY a part of the file (asks permission). Prefer this for small changes: read the file first and copy "old" exactly as it is; it must appear exactly once (include surrounding lines if needed). Optional: "replace_all": true
 - cmd {"command": "dir"} : run in CMD (asks permission)
@@ -1639,7 +1753,21 @@ def execute_tool(tool_name, tool_args, workdir, lang="pt"):
         if tool_name == "list_files":
             return truncate("\n".join(os.listdir(full(tool_args.get("path", ".")))) or L("(pasta vazia)", "(empty folder)"))
         if tool_name == "read_file":
-            with open(full(tool_args["path"]), 'r', encoding='utf-8', errors='replace') as f: return truncate(f.read())
+            offset = tool_args.get("offset", 0)
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                return L("Erro: offset deve ser um numero inteiro maior ou igual a zero.", "Error: offset must be a nonnegative integer.")
+            with open(full(tool_args["path"]), 'r', encoding='utf-8', errors='replace') as f:
+                # Offset em caracteres Unicode, nao em bytes nem em posicoes opacas do TextIO.
+                remaining = offset
+                while remaining:
+                    skipped = f.read(min(remaining, 65536))
+                    if not skipped: break
+                    remaining -= len(skipped)
+                chunk = f.read(MAX_TOOL_OUTPUT + 1) if not remaining else ""
+            if len(chunk) > MAX_TOOL_OUTPUT:
+                next_offset = offset + MAX_TOOL_OUTPUT
+                return chunk[:MAX_TOOL_OUTPUT] + L(f"\n...[mais conteudo; continue com offset: {next_offset}]", f"\n...[more content; continue with offset: {next_offset}]")
+            return chunk
         if tool_name == "write_file":
             path = full(tool_args["path"]); new = tool_args.get("content", "")
             existed = os.path.exists(path); old_bytes = b""
@@ -1937,7 +2065,7 @@ TOOL_MARK_SHORT = re.compile(r'\$\$\s*\[\s*(' + "|".join(TOOL_NAMES) + r')\s*\]'
 TOOL_INLINE = re.compile(r'\$\$\s*\[\s*(cmd|powershell|search_web|read_url|read_file|list_files)\s*[:=]\s*(.+?)\s*\]\s*\$\$', re.IGNORECASE | re.DOTALL)   # "$$[cmd: "dir"]$$"
 INLINE_KEY = {"cmd": "command", "powershell": "command", "search_web": "query", "read_url": "url", "read_file": "path", "list_files": "path"}   # write_file nunca (precisa do conteudo)
 FENCE_MARK = re.compile(r'```[ \t]*(' + "|".join(TOOL_NAMES) + r')\b', re.IGNORECASE)    # modelos pequenos as vezes usam ```powershell {...}```
-ARG_KEYS = {"command", "path", "content", "query", "url", "old", "new", "replace_all"}
+ARG_KEYS = {"command", "path", "content", "query", "url", "old", "new", "replace_all", "offset"}
 
 def _decode_json(rest):
     for candidate in (rest, rest.replace("'", '"')):
@@ -1988,12 +2116,19 @@ def invented_result(text):
     return bool(INVENTED_RE.search(text or ""))
 
 def announces_action(text):
-    """O modelo disse que ia fazer algo (\"vou atualizar o arquivo\") mas terminou sem chamar nenhuma ferramenta."""
-    tail = (text or "").strip()[-300:]
-    if tail.endswith("?"): return False   # terminou perguntando: nao e uma promessa
-    if tail.endswith(":") and not tail.endswith("::"): return True   # "...pra eu escolher a ancora certa:" e para: prometeu mostrar/fazer algo e nao chamou nada
-    if ANNOUNCE_LEMME_RE.search(tail) and not re.search(r"(?i)\b(let me know|lemme know|me avise|me diga|me fala)\b", tail): return True
-    return bool(ANNOUNCE_RE.search(tail) or ANNOUNCE_ING_RE.search(tail) or ANNOUNCE_WAIT_RE.search(tail) or re.search(r"(?i)need (a |the )?tool call", tail))   # alguns modelos vazam "need tool call" no texto em vez de chamar
+    """So retenta quando houver promessa explicita de uma chamada de ferramenta agora.
+
+    Frases como 'vou pedir uns 3 resultados' podem ser apenas uma explicacao ou
+    um plano futuro; nao e seguro interpretar linguagem comum como uma chamada.
+    """
+    tail = (text or "").strip()[-500:]
+    if tail.endswith("?"): return False
+    return bool(re.search(
+        r"(?i)\b(?:vou|irei|vamos|deixa eu|i(?:'ll| will)|let me)\s+"
+        r"(?:agora\s+|now\s+)?(?:chamar|usar|executar|acionar|call|use|invoke|run)\s+"
+        r"(?:(?:a|o|uma|the|a)\s+)?(?:ferramenta|tool)\b",
+        tail,
+    ))
 
 def looks_like_failed_call(text):
     """A IA tentou chamar uma ferramenta mas errou o formato (nada foi reconhecido)."""
@@ -2020,7 +2155,7 @@ def browser_chat_prompt(lang="pt"):
 
 NATIVE_TOOLS_ALL = [
     _schema("list_files", "List the files in a folder", {"path": {"type": "string"}}, []),
-    _schema("read_file", "Read a text file", {"path": {"type": "string"}}, ["path"]),
+    _schema("read_file", "Read a text file in chunks; use the indicated next offset to continue", {"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 0, "description": "Zero-based character offset, default 0"}}, ["path"]),
     _schema("write_file", "Create or overwrite a WHOLE file", {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     _schema("edit_file", "Replace ONLY a snippet of an existing file: copy 'old' exactly as it is in the file (it must appear once; add surrounding lines if needed) and give the 'new' text. Prefer this to write_file for small changes", {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}, "replace_all": {"type": "boolean"}}, ["path", "old", "new"]),
     _schema("cmd", "Run a command in the Windows CMD", {"command": {"type": "string"}}, ["command"]),
@@ -3014,6 +3149,10 @@ POL_MODELS = [
     ("community/gggff123/gpt-5-nano", {}), ("community/chirag-gamer/gpt-oss-120b", {}),
     ("community/YoannDev90/qwen3.7-flash", {}), ("community/YoannDev90/nvidia-mistral-large-4-1t-a52b:free", {}), ("community/YoannDev90/vercel-nemotron-3.5-lightning:free", {}), ("community/MarcosFRG/gemini-3.1-flash-lite", {"pin": 0.5, "pout": 1.5, "guess": True}),
     ("deepseek/deepseek-v4.1-flash", {}), ("community/MarcosFRG/deepseek-v4.1-flash", {}), ("community/scriptsnsenses-sys/deepseek-v4.1-flash", {}), ("community/vendouple/deepseek-v4.1-flash", {"pin": 0.06, "pout": 0.5}), ("community/vendouple/deepseek-v4.1-flash-1017", {}),
+    ("inclusionai/ling-3.2-flash", {"tabs": "both"}), ("inclusionai/ling-3.2-air", {"tabs": "both"}),
+    ("community/chigwell/gemini-4-hydrogen", {"tabs": "both"}), ("community/MarcosFRG/deepseek-v3.2", {"tabs": "both"}),
+    ("community/chigwell/claude-haiku-5-5", {"tabs": "both"}), ("community/vendouple/claude-sonnet-5.5:stable", {"tabs": "both"}),
+    ("community/vendouple/kimi-k3.1-pro", {"tabs": "both"}),
     ("deepseek/deepseek-v4-flash", {}), ("community/gggff123/deepseek-v4-flash:free", {"free": True, "flaky": True}),
     ("community/gggff123/qwen3.8-27b:free", {"free": True, "flaky": True}),
     ("community/CloudCompile/nvidia-nemotron-3-ultra-550b-a55b:free", {"free": True}), ("community/YoannDev90/vercel-nemotron-3.5-lightning:free", {"free": True}),
@@ -3711,7 +3850,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost")
 STATIC_PAGES = ("/", "/index.html")
 PAGE_ALIAS = {"/share": "/share.html", "/dashboard": "/dashboard.html", "/feedback": "/feedback.html", "/quick": "/quick.html"}
 # So o proprio PC (janela do app) pode usar estas rotas
-LOCAL_ONLY_POST = ("/api/panel_models", "/api/open_path", "/api/mcp_auto", "/api/mcp_save", "/api/mcp_polli", "/api/claude_tool", "/api/terminal", "/api/files", "/api/notify", "/api/save_config", "/api/save_key", "/api/server_config", "/api/perf_interval",
+LOCAL_ONLY_POST = ("/api/panel_models", "/api/open_path", "/api/sync/token", "/api/mcp_auto", "/api/mcp_save", "/api/mcp_polli", "/api/claude_tool", "/api/terminal", "/api/files", "/api/notify", "/api/save_config", "/api/save_key", "/api/server_config", "/api/perf_interval",
                    "/api/conta/zerar", "/api/opencode", "/api/vm", "/api/sandbox", "/api/pol_login", "/api/judge", "/api/custom_theme", "/api/custom_theme_delete", "/api/account_import", "/api/config_import", "/api/pol_effort_probe", "/api/account/login", "/api/account/logout", "/api/resolve_pending", "/api/answer_question", "/api/export", "/api/ios_profile_save", "/api/undo", "/api/stats_clear", "/api/open_url", "/api/update_apply", "/api/restart_app", "/api/run_code", "/api/run_stop", "/api/tunnel_start", "/api/tunnel_stop", "/api/tunnel_install", "/api/app_options", "/api/model_pull", "/api/model_delete", "/api/models_update_now", "/api/cloudflare_usage_set")
 PUBLIC_POST = ("/api/auth/login", "/api/auth/logout", "/api/guest/register", "/api/guest/code", "/api/guest/entrar", "/api/guest/recuperar")
 # com a conta do PC trancada por senha, SO estas rotas /api/ respondem para quem e dono (o resto: 423)
@@ -4116,12 +4255,36 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         return self.send_json({"ok": True, "name": guests.data["users"][uid]["name"], **extra}, headers=self.guest_cookie(tok))
 
     def do_OPTIONS(self):
-        self.send_response(204); self.end_headers()
+        self.send_response(204)
+        if self.path.startswith('/api/sync') or self.path.startswith('/ios-live/'):   # o celular (pagina de outro endereco) pede /api/sync e /ios-live/
+            for k, v in SYNC_CORS.items(): self.send_header(k, v)
+        self.end_headers()
+
+    def serve_ios_live(self, p):
+        """GET /ios-live/<arquivo>: a pagina do iPhone montada aqui (o app se atualiza por este servidor antes de tentar o GitHub)."""
+        rel = urllib.parse.unquote(p[len('/ios-live/'):]) or 'manifest.json'
+        base = ios_live_dir()
+        full = os.path.abspath(os.path.join(base, rel)) if base else ""
+        if not base or rel.startswith('/') or '..' in rel.split('/') or not full.startswith(os.path.abspath(base) + os.sep) or not os.path.isfile(full):
+            self.send_response(404); [self.send_header(k, v) for k, v in SYNC_CORS.items()]; self.end_headers(); return
+        import mimetypes
+        ctype = mimetypes.guess_type(full)[0] or 'application/octet-stream'
+        with open(full, 'rb') as f: body = f.read()
+        self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-store')
+        for k, v in SYNC_CORS.items(): self.send_header(k, v)
+        self.end_headers()
+        try: self.wfile.write(body)
+        except (ConnectionError, OSError): pass
 
     def do_HEAD(self):
         self.send_response(405); self.end_headers()
 
     def serve_static(self, p):
+        if p == '/dev-flags.js':
+            # Arquivo opcional de desenvolvimento, sem dados do usuario; nunca servir nos builds.
+            if FROZEN:
+                self.send_response(404); self.end_headers(); return
+            return super().do_GET()
         if p == '/apple-touch-icon.png':
             png = make_icon_png()
             self.send_response(200); self.send_header('Content-Type', 'image/png'); self.send_header('Content-Length', str(len(png))); self.end_headers()
@@ -4143,9 +4306,14 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return self.owner_login(p[len('/owner-'):])
         if p == '/downloadowner':
             return self.download_owner()
+        if p.startswith('/ios-live/'):
+            return self.serve_ios_live(p)
         if not p.startswith('/api/'):
             return self.serve_static(p)
         local = self.is_local()
+        if p == '/api/sync/rev':   # a pagina do PC pergunta se chegou conversa nova do celular
+            if not (local or sync_authorized(self.headers.get('Authorization'))): return self.send_json({"error": "unauthorized"}, 401, SYNC_CORS)
+            return self.send_json({"rev": sync_rev(ACTIVE_ACCOUNT if local else (self.query.get('account') or [''])[0])}, 200, SYNC_CORS)
         if self.refuse_locked(p): return
         if p == '/api/conta': return self.account_status()
         if p == '/api/pol_news': return self.send_json(pol_news())
@@ -4211,7 +4379,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p == '/api/check_pending':
             return self.send_json({"cmd": pending_command["cmd"], "rule": pending_command["rule"], "detail": pending_command["detail"], "question": pending_question["q"]} if local else {"cmd": ""})   # so o PC aprova comandos
         if p == '/api/history':
-            return self.send_json(load_history())
+            return self.send_json(load_history(), 200, {"X-Lume-Rev": str(sync_rev(ACTIVE_ACCOUNT))} if local else None)
         if p == '/api/state':
             st = load_state()
             return self.send_json(st if local else {"memories": st.get("memories", [])})   # preferencias da interface sao de cada aparelho
@@ -4386,6 +4554,13 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length') or 0)
         if length > MAX_BODY_BYTES: return self.send_json({"error": "Requisicao grande demais."}, 413)
         post_data = self.rfile.read(length)
+        if p == '/api/sync':   # o celular: autentica pelo token (cabecalho Authorization), nao por cookie, entao outro site nao consegue usar
+            if not sync_authorized(self.headers.get('Authorization')): return self.send_json({"error": "unauthorized"}, 401, SYNC_CORS)
+            try: _req = json.loads(post_data or b"{}")
+            except Exception: _req = None
+            if not isinstance(_req, dict): return self.send_json({"error": "pedido invalido"}, 400, SYNC_CORS)
+            code, out = sync_run(_req.get("account"), _req)
+            return self.send_json(out, code, SYNC_CORS)
         origin = self.headers.get('Origin')
         if origin and urllib.parse.urlsplit(origin).netloc != (self.headers.get('Host') or '') and not (p.startswith('/api/browser/') and lumebrowser and lumebrowser.ext_origin(origin)):   # (a extensao do navegador tem origem propria, mas so nas rotas /api/browser/)
             log("SEGURANCA", f"Requisicao bloqueada: origem {origin} diferente do host", COLOR_RED)
@@ -4400,6 +4575,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         if p in LOCAL_ONLY_POST and not local:
             log("SEGURANCA", f"Rota {p} recusada para dispositivo remoto {self.client_address[0]}", COLOR_RED)
             return self.send_json({"error": "local_only"}, 403)
+        if p == '/api/sync/token':   # configuracoes do PC: mostra (ou renova) a senha que o celular usa e os enderecos para ele chegar aqui
+            try: _d = json.loads(post_data or b"{}")
+            except Exception: _d = {}
+            return self.send_json({"token": sync_token(bool(_d.get("renew"))), "port": load_config().get("port") or PORT})
         if p.startswith('/api/browser/'):   # a extensao do navegador (so o proprio PC; parear exige Origin de extensao)
             if not local or not lumebrowser: return self.send_json({"error": "local_only"}, 403)
             try: _d = json.loads(post_data or b"{}")
@@ -4608,6 +4787,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_json({"ok": True})
 
         if p == '/api/history':
+            if local: data = sync_protect_history(data, self.headers.get('X-Lume-Rev'), ACTIVE_ACCOUNT)
             save_history(data)
             log("HISTORICO", f"{len(data)} chat(s) salvos", COLOR_GRAY)
             return self.send_json({"ok": True})
@@ -5219,6 +5399,10 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
                         messages.append({"role": "user", "content": L(SCOLD_PT, SCOLD_EN) if invented_result(full) else L(NUDGE_PT, NUDGE_EN) if (agent and announces_action(full) and not looks_like_failed_call(full)) else L(CORRECTION_PT, CORRECTION_EN)})
                         status("Pensando")
                         continue
+                    # Se a IA terminou com uma resposta normal, a tentativa anterior foi
+                    # abandonada: nao force um plano B nem acuse formato invalido.
+                    if not (invented_result(full) or looks_like_failed_call(full) or (agent and announces_action(full))):
+                        failed_pending = False
                     if use_tools and looks_like_failed_call(full): failed_pending = True   # sem tentativas de correcao sobrando
                     if agent and failed_pending and native_tries < 2:   # plano B: chamada nativa do Ollama
                         native_tries += 1
@@ -5722,10 +5906,10 @@ def restart_app(notify=False):
     if window_api and window_api._window: window_api._window.destroy()
 
 # ---------------------------------------------------------------- atualizar sozinho quando os arquivos do programa mudam (so rodando do codigo-fonte, nao no .exe)
-DEV_PY = ("app.py", "lumemcp.py", "lumemcp_oauth.py", "lumebrowser.py", "vcomp.py", "tls.py", "guests.py", "lumeauth.py", "lumeopencode.py", "lume_ssh.py", "lumevm.py", "lumesandbox.py", "lumedecide.py", "lumesnap.py")
+DEV_PY = ("app.py", "lumemcp.py", "lumemcp_oauth.py", "lumebrowser.py", "vcomp.py", "tls.py", "guests.py", "lumeauth.py", "lumeopencode.py", "lume_ssh.py", "lumevm.py", "lumesandbox.py", "lumedecide.py", "lumesnap.py", "lumesync.py")
 def _dev_files():
     py = [os.path.join(RES_DIR, f) for f in DEV_PY if os.path.isfile(os.path.join(RES_DIR, f))]
-    ui = [os.path.join(RES_DIR, "index.html")] + [os.path.join(RES_DIR, "libs", f) for f in (os.listdir(os.path.join(RES_DIR, "libs")) if os.path.isdir(os.path.join(RES_DIR, "libs")) else []) if f.endswith((".js", ".css"))]
+    ui = [os.path.join(RES_DIR, "index.html"), os.path.join(RES_DIR, "dev-flags.js")] + [os.path.join(RES_DIR, "libs", f) for f in (os.listdir(os.path.join(RES_DIR, "libs")) if os.path.isdir(os.path.join(RES_DIR, "libs")) else []) if f.endswith((".js", ".css"))]
     return py, [f for f in ui if os.path.isfile(f)]
 def _sig(files):
     out = []
