@@ -27,6 +27,7 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
 
       - uses: android-actions/setup-android@v3
+        with: { packages: "platform-tools" }   # o padrao tambem pede o pacote "tools", que nao existe mais e derrubava o passo
 
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.10.2" }
